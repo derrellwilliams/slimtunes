@@ -14,7 +14,7 @@ Local web app that scans a music folder, matches albums to MusicBrainz, walks th
 | `npm run fixtures -- <dir>` | Generate a messy fake library (silent MP3/WAV, no ffmpeg) |
 | `npm run service -- install\|uninstall\|restart\|status` | macOS LaunchAgent `com.slimtunes.server` |
 
-The user's copy runs as the LaunchAgent from this repo. After changes: `npm run build && npm run service -- restart`. Log: `~/.slimtunes/server.log`.
+The user's copy runs as the LaunchAgent from this repo. After changes: `npm run build && npm run service -- restart`. Log: `~/.slimtunes/server.log`. `service -- status` works in the sandbox; `restart` is untested there, so if it fails I run it myself.
 
 ## Stack
 
