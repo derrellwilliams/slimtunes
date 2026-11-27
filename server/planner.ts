@@ -1,8 +1,8 @@
 import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import type { Plan, PlanAlbum, PlanOp, Release, ReleaseTrack, Rules, TrackFile } from '../shared/types.ts'
-import { albumFiles, db, listAlbums } from './db.ts'
-import { AUDIO_EXT, ext } from './scanner.ts'
+import { albumFiles, db, listAlbums, putAlbum } from './db.ts'
+import { AUDIO_EXT, ext, inSpecialDir } from './scanner.ts'
 import { emptyDirs, isJunk } from './cleanup.ts'
 import { coverKnownMissing } from './coverart.ts'
 import { renderTemplate, type TemplateValues } from './template.ts'
@@ -185,6 +185,22 @@ export interface ExecPlan extends Plan {
   destRoot: string
 }
 
+/**
+ * Matched albums the plan has nothing to do for are already organized (e.g. a fresh scan of a library that was
+ * sorted before, or rows recreated by a rescan). Mark them so, or they count as "ready" forever while Organize is empty.
+ * The planner treats matched, accepted and applied alike, so this never changes the plan itself. Returns how many changed.
+ */
+export function settleOrganized(plan: ExecPlan): number {
+  const planned = new Set(plan.albums.map((a) => a.albumId))
+  let n = 0
+  for (const a of listAlbums(plan.srcRoot)) {
+    if ((a.status !== 'matched' && a.status !== 'accepted') || planned.has(a.id) || !a.alignment?.some((x) => x.trackId)) continue
+    putAlbum(plan.srcRoot, { ...a, status: 'applied' })
+    n++
+  }
+  return n
+}
+
 export async function buildPlan(o: BuildPlanOptions): Promise<ExecPlan> {
   const { rules, srcRoot, destRoot } = o
   const albums = listAlbums(srcRoot).filter((a) => !o.albumIds || o.albumIds.includes(a.id))
@@ -203,7 +219,8 @@ export async function buildPlan(o: BuildPlanOptions): Promise<ExecPlan> {
     if (!files.length) continue
     const pa: PlanAlbum = { albumId: a.id, title: a.title, artist: a.artist, releaseId: null, destFolder: '', moves: [], tagChanges: 0, leftovers: [], duplicates: [] }
     const move = (from: string, to: string, bucket: 'moves' | 'leftovers' | 'duplicates') => {
-      if (from === to || scheduledMoves.has(from)) return
+      // Already parked in _duplicates/_leftovers: never move it again (that nested _duplicates/_duplicates/… on every run).
+      if (from === to || scheduledMoves.has(from) || inSpecialDir(destRoot, from) || inSpecialDir(srcRoot, from)) return
       const dest = reserve.reserve(to, from)
       if (dest === from) return
       ops.push({ kind: 'move', from, to: dest, albumId: a.id })

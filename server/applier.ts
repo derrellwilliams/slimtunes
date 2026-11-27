@@ -9,7 +9,7 @@ import { getCover } from './coverart.ts'
 import { isJunk } from './cleanup.ts'
 import type { ExecPlan } from './planner.ts'
 import { assertInside, isInside } from './safepath.ts'
-import { readTrack, regroup } from './scanner.ts'
+import { inSpecialDir, readTrack, regroup } from './scanner.ts'
 import type { TagSnapshot } from './tagger.ts'
 import { restoreTags, snapshotTags, writeTags } from './tags-async.ts'
 
@@ -122,29 +122,41 @@ export async function applyPlan(plan: ExecPlan, rules: Rules, source: Run['sourc
 /** Point track rows at their new paths and mark albums applied. */
 async function syncDb(plan: ExecPlan, albumIds: string[], moved: Map<string, string>) {
   const update = db.prepare('UPDATE tracks SET path = ?, root = ?, mtime = ?, size = ?, data = ? WHERE path = ?')
+  const drop = db.prepare('DELETE FROM tracks WHERE path = ?')
+  // Files moved into _duplicates/_leftovers leave the library, exactly as a rescan would see it (scans skip those folders).
+  // Undo restores them from the journal's album snapshot.
+  const parked = new Set([...moved].filter(([, to]) => inSpecialDir(plan.destRoot, to)).map(([from]) => from))
   const touched = new Set([...Object.keys(plan.tagValues), ...moved.keys()])
   const pending: { from: string; to: string }[] = []
   for (const from of touched) pending.push({ from, to: moved.get(from) ?? from })
   // Re-read outside the transaction (async), then write in one go.
   const rows = await Promise.all(
     pending.map(async ({ from, to }) => {
-      if (!existsSync(to)) return null
+      if (parked.has(from) || !existsSync(to)) return null
       const st = statSync(to)
       return { from, to, st, t: await readTrack(plan.destRoot, to, st.size) }
     }),
   )
   tx(() => {
+      for (const p of parked) drop.run(p)
       for (const r of rows) if (r) update.run(r.to, plan.destRoot, r.st.mtimeMs, r.st.size, JSON.stringify(r.t), r.from)
+      const remaining = db.prepare('SELECT COUNT(*) AS n FROM tracks WHERE album_id = ?')
+      const dropAlbum = db.prepare('DELETE FROM albums WHERE id = ?')
       for (const id of albumIds) {
         const a = getAlbum(id)
         if (!a) continue
+        // A whole album moved to _duplicates is gone from the library now.
+        if (!(remaining.get(id) as { n: number }).n) {
+          dropAlbum.run(id)
+          continue
+        }
         const pa = plan.albums.find((p) => p.albumId === id)
         const next: AlbumRow = {
           ...a,
           status: a.status === 'duplicate' ? 'duplicate' : 'applied',
           folder: pa?.destFolder ?? a.folder,
-          alignment: a.alignment?.map((x) => ({ ...x, filePath: moved.get(x.filePath) ?? x.filePath })) ?? null,
-          duplicateFiles: a.duplicateFiles.map((p) => moved.get(p) ?? p),
+          alignment: a.alignment?.filter((x) => !parked.has(x.filePath)).map((x) => ({ ...x, filePath: moved.get(x.filePath) ?? x.filePath })) ?? null,
+          duplicateFiles: a.duplicateFiles.filter((p) => !parked.has(p)).map((p) => moved.get(p) ?? p),
           singles: Object.fromEntries(Object.entries(a.singles).map(([p, s]) => [moved.get(p) ?? p, s])),
         }
       putAlbum(plan.destRoot, next)

@@ -46,7 +46,7 @@ export function ActivityDock() {
   if (job.status !== 'running' && seen && job.kind === seen.kind && job.status === seen.status && job.message === seen.message) return null
   if (run && run.request.kind === job.kind) return null // the run dialog is already showing this
   if (route === 'library' && (job.kind === 'scan' || job.kind === 'match') && job.status === 'running') return null // the pipeline card shows it big
-  if (job.kind === 'plan' && route === 'organize') return null // the Organize page shows its own building state
+  if (job.kind === 'plan') return null // background work after a scan; the Organize page shows its own building state
 
   const needs = needsReview(state?.stats.byStatus ?? {})
   const ready = readyToOrganize(state?.stats.byStatus ?? {})

@@ -8,7 +8,7 @@ import { applyPlan, undoRun } from '../server/applier.ts'
 import { DEFAULT_RULES } from '../server/config.ts'
 import { albumFiles, getAlbum, listAlbums, putAlbum } from '../server/db.ts'
 import { align } from '../server/matcher.ts'
-import { buildPlan } from '../server/planner.ts'
+import { buildPlan, settleOrganized } from '../server/planner.ts'
 import { scanLibrary } from '../server/scanner.ts'
 import { assertInside } from '../server/safepath.ts'
 import { release, track } from './helpers.ts'
@@ -53,6 +53,46 @@ describe('apply + undo', () => {
     expect(readFileSync(cue, 'utf8')).toBe('shared cue contents')
   })
 
+  it('moves a duplicate album to _duplicates once, and re-runs converge', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'slimtunes-dupe-'))
+    writeAudio(path.join(root, 'Band', 'Album copy', '01 song.mp3'), 100, { title: 'Song', artist: 'Band', album: 'Album copy', track: 1 })
+    writeAudio(path.join(root, 'Band', 'Album copy', '02 other.mp3'), 100, { title: 'Other', artist: 'Band', album: 'Album copy', track: 2 })
+    const before = tree(root).sort()
+    await scanLibrary(root, noop)
+    const [album] = listAlbums(root)
+    const rel = release([track(1, 1, 'Song', 100, 'Band'), track(1, 2, 'Other', 100, 'Band')])
+    putAlbum(root, { ...album, status: 'duplicate', release: rel, chosen: rel, alignment: align(albumFiles(album.id), rel) })
+
+    const runId = await applyPlan(await buildPlan({ srcRoot: root, destRoot: root, rules, genres: async () => [] }), rules, 'manual', noop)
+    expect(tree(root).sort()).toEqual(['_duplicates/Band/Album copy/01 song.mp3', '_duplicates/Band/Album copy/02 other.mp3'])
+    // Parked copies leave the library, as they would after a rescan, so nothing is waiting to organize.
+    expect(listAlbums(root)).toHaveLength(0)
+    const rerun = await buildPlan({ srcRoot: root, destRoot: root, rules, genres: async () => [] })
+    expect(rerun.ops).toHaveLength(0)
+
+    expect((await undoRun(runId, noop)).missing).toEqual([])
+    expect(tree(root).sort()).toEqual(before)
+    expect(getAlbum(album.id)?.status).toBe('duplicate')
+  })
+
+  it('marks matched albums that are already in place as organized', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'slimtunes-settle-'))
+    writeAudio(path.join(root, 'raw', '01.mp3'), 100, { title: 'Song', artist: 'Band', album: 'Album', track: 1 })
+    await scanLibrary(root, noop)
+    const [album] = listAlbums(root)
+    const rel = release([track(1, 1, 'Song', 100, 'Band')])
+    putAlbum(root, { ...album, status: 'accepted', release: rel, chosen: rel, alignment: align(albumFiles(album.id), rel) })
+    await applyPlan(await buildPlan({ srcRoot: root, destRoot: root, rules, genres: async () => [] }), rules, 'manual', noop)
+    // A rescan that recreates the row (or a first scan of a sorted library) leaves it "matched" with nothing to do.
+    const [done] = listAlbums(root)
+    putAlbum(root, { ...done, status: 'matched' })
+    const plan = await buildPlan({ srcRoot: root, destRoot: root, rules, genres: async () => [] })
+    expect(plan.ops).toHaveLength(0)
+    expect(settleOrganized(plan)).toBe(1)
+    expect(listAlbums(root)[0].status).toBe('applied')
+    expect(settleOrganized(plan)).toBe(0)
+  })
+
   it('organizes files, writes tags, and undo restores everything exactly', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'slimtunes-lib-'))
     writeAudio(path.join(root, 'dp - disc', '01 one more time.mp3'), 320, { title: 'one more time', artist: 'daft punk', album: 'discovery', track: 1 })
@@ -90,6 +130,7 @@ describe('apply + undo', () => {
     expect(tagged.common.musicbrainz_albumid).toBe(rel.id)
     expect(getAlbum(album.id)?.status).toBe('applied')
     expect(existsSync(path.join(root, 'dp - disc'))).toBe(false)
+    expect((await buildPlan({ srcRoot: root, destRoot: root, rules, genres: async () => [] })).ops).toHaveLength(0)
 
     const { missing } = await undoRun(runId, noop)
     expect(missing).toEqual([])

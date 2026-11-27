@@ -12,6 +12,11 @@ const LOSSLESS = new Set(['flac', 'wav', 'aif', 'aiff', 'ape', 'wv'])
 /** Folders SlimTunes writes into; never scanned as library content. */
 export const SPECIAL_DIRS = new Set(['_duplicates', '_leftovers'])
 
+/** True for anything we parked in `_duplicates` / `_leftovers` at the top of the library. Scans skip these. */
+export function inSpecialDir(root: string, p: string) {
+  return SPECIAL_DIRS.has(path.relative(root, p).split(path.sep)[0])
+}
+
 /** Temp copies the tagger writes before swapping them in. Left behind only if SlimTunes was stopped mid-write. */
 const TEMP_FILE = /^\.slimtunes-[0-9a-f]{12}\.[a-z0-9]+$/i
 

@@ -16,7 +16,7 @@ import { bus, currentJob, emit, HttpError, runJob, startJob } from './events.ts'
 import { chooseFolder } from './folder-dialog.ts'
 import { addCandidate, chooseRelease, fingerprintAlbum, matchAlbum, matchAll, resolveSingles } from './matcher.ts'
 import { getEditions, getGenres, parseReleaseId } from './musicbrainz.ts'
-import { buildPlan, destFor, type ExecPlan } from './planner.ts'
+import { buildPlan, destFor, type ExecPlan, settleOrganized } from './planner.ts'
 import { scanLibrary } from './scanner.ts'
 
 const PORT = Number(process.env.PORT ?? 4747)
@@ -93,6 +93,8 @@ function startPipeline(root: string) {
   void (async () => {
     await runJob('scan', (p) => scanLibrary(root, p))
     if (listAlbums(root).some((a) => a.status === 'pending')) await runJob('match', (p) => matchAll(root, config.rules, p))
+    // Matches that are already in place shouldn't show as "ready to organize" until someone opens Organize.
+    if (listAlbums(root).some((a) => a.status === 'matched' || a.status === 'accepted')) await runJob('plan', makePlan(root))
   })().catch(() => {})
 }
 
@@ -367,15 +369,23 @@ let current: { plan: ExecPlan; version: number } | null = null
 
 const planGenres = (rules: Rules) => (r: Release) => getGenres(r.releaseGroupId, r.artistIds[0], rules.genres.max)
 
-api.post('/plan', (c) => {
-  const root = libraryRoot()
+/** Build the preview and keep it as the current plan. Also settles matched albums that are already in place. */
+function makePlan(root: string) {
   const rules = config.rules
   const from = version // changes made while building still make this plan stale
-  startJob('plan', async (p) => {
+  return async (p: (done: number, total: number, msg?: string) => void) => {
     p(0, 1, 'Working out where everything goes…')
-    current = { plan: await buildPlan({ srcRoot: root, destRoot: root, rules, genres: planGenres(rules) }), version: from }
+    const plan = await buildPlan({ srcRoot: root, destRoot: root, rules, genres: planGenres(rules) })
+    // Settling statuses doesn't change the plan, so a plan that was fresh stays fresh after the version bump.
+    const fresh = version === from
+    if (settleOrganized(plan)) emit({ type: 'albums' })
+    current = { plan, version: fresh ? version : from }
     p(1, 1, 'Ready')
-  })
+  }
+}
+
+api.post('/plan', (c) => {
+  startJob('plan', makePlan(libraryRoot()))
   return c.json({ started: true })
 })
 
