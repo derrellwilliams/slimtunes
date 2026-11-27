@@ -143,6 +143,23 @@ describe('apply + undo', () => {
   })
 })
 
+describe('undo on files that had no tags', () => {
+  it('restores an untagged file byte-for-byte (no empty ID3 blocks left behind)', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'slimtunes-untagged-'))
+    const file = path.join(root, 'unsorted', 'track01.mp3')
+    writeAudio(file, 100)
+    const bytes = readFileSync(file)
+    await scanLibrary(root, noop)
+    const [a] = listAlbums(root)
+    const rel = release([track(1, 1, 'Found It', 100, 'Band')], { id: '77777777-7777-7777-7777-777777777777', artist: 'Band', title: 'Found' })
+    putAlbum(root, { ...a, status: 'accepted', release: rel, chosen: rel, alignment: [{ filePath: file, trackId: rel.tracks[0].id, titleScore: 1, durationDiff: 0 }] })
+    const runId = await applyPlan(await buildPlan({ srcRoot: root, destRoot: root, rules, genres: async () => [] }), rules, 'manual', noop)
+    expect(existsSync(file)).toBe(false)
+    expect((await undoRun(runId, noop)).missing).toEqual([])
+    expect(readFileSync(file)).toEqual(bytes)
+  })
+})
+
 describe('assertInside', () => {
   it('rejects paths that escape the library', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'slimtunes-safe-'))

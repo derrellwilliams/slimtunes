@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto'
-import { existsSync, readdirSync, statSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
@@ -10,14 +10,15 @@ import { streamSSE } from 'hono/streaming'
 import type { AlbumDetail, AlbumSummary, Comparison, PlanState, PublicState, Release, Rules, ServerEvent } from '../shared/types.ts'
 import { hasFpcalc } from './acoustid.ts'
 import { applyPlan, listRuns, recoverInterruptedRuns, undoRun } from './applier.ts'
-import { config, DEFAULT_RULES, mergeRules, save } from './config.ts'
-import { type AlbumRow, albumFiles, db, getAlbum, listAlbums, putAlbum } from './db.ts'
-import { bus, currentJob, emit, HttpError, runJob, startJob } from './events.ts'
+import { config, DEFAULT_RULES, mergeRules, rulesProblem, save } from './config.ts'
+import { type AlbumRow, albumFiles, countByStatus, db, getAlbum, listAlbums, listSummaries, putAlbum } from './db.ts'
+import { bus, currentJob, emit, HttpError, isBusy, startJob, startPipeline } from './events.ts'
 import { chooseFolder } from './folder-dialog.ts'
 import { addCandidate, chooseRelease, fingerprintAlbum, matchAlbum, matchAll, resolveSingles } from './matcher.ts'
 import { getEditions, getGenres, parseReleaseId } from './musicbrainz.ts'
 import { buildPlan, destFor, type ExecPlan, settleOrganized } from './planner.ts'
 import { scanLibrary } from './scanner.ts'
+import { checkLibraryFolder } from './safepath.ts'
 
 const PORT = Number(process.env.PORT ?? 4747)
 const DEV = process.env.SLIMTUNES_DEV === '1'
@@ -63,6 +64,9 @@ function summary(a: AlbumRow): AlbumSummary {
   return { id: a.id, title: a.title, artist: a.artist, folder: a.folder, fileCount, status: a.status, confidence: a.confidence, chosen: a.chosen, issues: a.issues }
 }
 
+const hasStatus = (root: string, ...statuses: AlbumRow['status'][]) =>
+  !!db.prepare(`SELECT 1 FROM albums WHERE root = ? AND status IN (${statuses.map(() => '?').join(',')}) LIMIT 1`).get(root, ...statuses)
+
 /** Album folder (relative to the library) a release would be filed under with the current rules. */
 function destFolderFor(release: Release | null): string | null {
   const first = release?.tracks[0]
@@ -73,29 +77,27 @@ function destFolderFor(release: Release | null): string | null {
 
 async function publicState(): Promise<PublicState> {
   const root = config.settings.libraryRoot
-  const albums = root ? listAlbums(root) : []
-  const byStatus: PublicState['stats']['byStatus'] = {}
-  for (const a of albums) byStatus[a.status] = (byStatus[a.status] ?? 0) + 1
+  const byStatus = root ? countByStatus(root) : {}
+  const albums = Object.values(byStatus).reduce((n, c) => n + c, 0)
   const tracks = root ? (db.prepare('SELECT COUNT(*) AS n FROM tracks WHERE root = ?').get(root) as { n: number }).n : 0
   return {
     libraryRoot: root,
     hasAcoustidKey: !!config.settings.acoustidKey,
     fpcalc: await hasFpcalc(),
     rules: config.rules,
-    stats: { tracks, albums: albums.length, byStatus },
+    stats: { tracks, albums, byStatus },
     job: currentJob(),
   }
 }
 
 /** Scan, then match whatever is new, as one hands-off pipeline. Throws 409 if something else is running. */
-function startPipeline(root: string) {
-  if (currentJob()?.status === 'running') throw new HttpError(409, `Busy: ${currentJob()!.kind} is still running`)
-  void (async () => {
-    await runJob('scan', (p) => scanLibrary(root, p))
-    if (listAlbums(root).some((a) => a.status === 'pending')) await runJob('match', (p) => matchAll(root, config.rules, p))
+function scanPipeline(root: string) {
+  void startPipeline('Scan', async (step) => {
+    await step('scan', (p) => scanLibrary(root, p))
+    if (hasStatus(root, 'pending')) await step('match', (p) => matchAll(root, config.rules, p))
     // Matches that are already in place shouldn't show as "ready to organize" until someone opens Organize.
-    if (listAlbums(root).some((a) => a.status === 'matched' || a.status === 'accepted')) await runJob('plan', makePlan(root))
-  })().catch(() => {})
+    if (hasStatus(root, 'matched', 'accepted')) await step('plan', makePlan(root))
+  })
 }
 
 // --- plan freshness: anything that could change a plan bumps the version; a plan built from an older version is stale ---
@@ -141,38 +143,35 @@ api.get('/fs', async (c) => {
     if (!saved || path.resolve(saved) !== p) throw new HttpError(400, 'Not a folder')
     p = homedir()
   }
-  const dirs = readdirSync(p, { withFileTypes: true })
+  const dirs = (await readdir(p, { withFileTypes: true }).catch(() => []))
     .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
     .map((d) => d.name)
     .sort((a, b) => a.localeCompare(b))
   const places: { name: string; path: string; kind: 'home' | 'music' | 'drive' }[] = [{ name: 'Home', path: homedir(), kind: 'home' }]
   const music = path.join(homedir(), 'Music')
-  if (existsSync(music)) places.push({ name: 'Music', path: music, kind: 'music' })
-  places.push(...listDrives().map((d) => ({ ...d, kind: 'drive' as const })))
+  if (await stat(music).catch(() => null)) places.push({ name: 'Music', path: music, kind: 'music' })
+  places.push(...(await listDrives()).map((d) => ({ ...d, kind: 'drive' as const })))
   return c.json({ path: p, parent: path.dirname(p) === p ? null : path.dirname(p), dirs, places, nativePicker: process.platform === 'darwin' })
 })
 
 /** External, USB and network drives mounted under /Volumes (skips the boot disk alias and system volumes). */
-function listDrives(): { name: string; path: string }[] {
-  if (!existsSync('/Volumes')) return []
-  return readdirSync('/Volumes', { withFileTypes: true })
+async function listDrives(): Promise<{ name: string; path: string }[]> {
+  const entries = await readdir('/Volumes', { withFileTypes: true }).catch(() => [])
+  const drives = entries
     .filter((d) => !d.isSymbolicLink() && !d.name.startsWith('.') && !['Recovery', 'Preboot', 'VM', 'Update'].includes(d.name))
     .map((d) => ({ name: d.name, path: path.join('/Volumes', d.name) }))
-    .filter((d) => {
-      try {
-        return statSync(d.path).isDirectory()
-      } catch {
-        return false
-      }
-    })
+  // A sleeping or half-mounted drive can make stat slow; never let it hold up the event loop.
+  const ok = await Promise.all(drives.map((d) => stat(d.path).then((s) => s.isDirectory(), () => false)))
+  return drives.filter((_, i) => ok[i])
 }
 
 api.post('/library', async (c) => {
-  const { root } = await c.req.json<{ root: string }>()
-  const p = path.resolve(root)
-  if (!existsSync(p) || !statSync(p).isDirectory()) throw new HttpError(400, 'Not a folder')
-  if (p === '/' || p === homedir()) throw new HttpError(400, 'Pick your music folder, not your whole drive or home folder')
-  config.settings.libraryRoot = p
+  // Switching folders mid-scan or mid-organize would leave that job writing rows for the old library.
+  if (isBusy()) throw new HttpError(409, 'Wait for the current job to finish before changing the library folder')
+  const { root } = await c.req.json<{ root: unknown }>().catch(() => ({ root: undefined }))
+  const checked = await checkLibraryFolder(root)
+  if ('error' in checked) throw new HttpError(400, checked.error)
+  config.settings.libraryRoot = checked.path
   save()
   emit({ type: 'state' })
   return c.json({ ok: true })
@@ -186,8 +185,16 @@ api.put('/settings', async (c) => {
   return c.json({ ok: true })
 })
 
+/** Parse and validate a rules body; 400 with a plain-English reason instead of saving something broken. */
+async function rulesBody(c: { req: { json: <T>() => Promise<T> } }): Promise<Rules> {
+  const body = await c.req.json<unknown>().catch(() => undefined)
+  const problem = rulesProblem(body)
+  if (problem) throw new HttpError(400, problem)
+  return mergeRules(body as Partial<Rules>)
+}
+
 api.put('/rules', async (c) => {
-  config.rules = mergeRules(await c.req.json<Partial<Rules>>())
+  config.rules = await rulesBody(c)
   save()
   emit({ type: 'state' })
   return c.json(config.rules)
@@ -225,12 +232,16 @@ const EXAMPLE: Release = {
 }
 
 api.post('/rules/preview', async (c) => {
-  const rules = mergeRules(await c.req.json<Partial<Rules>>())
+  const rules = await rulesBody(c)
   const root = config.settings.libraryRoot
   const out: { from: string; to: string }[] = []
   if (root) {
-    for (const a of listAlbums(root)) {
-      if (!a.release || !a.alignment || out.length >= 6) continue
+    const ids = db
+      .prepare("SELECT id FROM albums WHERE root = ? AND json_extract(data, '$.release') IS NOT NULL AND json_extract(data, '$.alignment') IS NOT NULL LIMIT 6")
+      .all(root) as { id: string }[]
+    for (const { id } of ids) {
+      const a = getAlbum(id)
+      if (!a?.release || !a.alignment || out.length >= 6) continue
       const files = albumFiles(a.id)
       for (const x of a.alignment.slice(0, 2)) {
         const t = a.release.tracks.find((t) => t.id === x.trackId)
@@ -245,7 +256,7 @@ api.post('/rules/preview', async (c) => {
 
 // --- scan / match ---
 api.post('/scan', (c) => {
-  startPipeline(libraryRoot())
+  scanPipeline(libraryRoot())
   return c.json({ started: true })
 })
 
@@ -255,17 +266,15 @@ api.post('/match', (c) => {
   return c.json({ started: true })
 })
 
-api.get('/albums', (c) => c.json(listAlbums(libraryRoot()).map(summary)))
+api.get('/albums', (c) => c.json(listSummaries(libraryRoot())))
 
 api.get('/albums/:id', (c) => {
   const { album: a, root } = albumHome(c.req.param('id'))
   const dupes = a.chosen?.releaseGroupId
-    ? listAlbums(root)
-        .filter((o) => o.id !== a.id && o.chosen?.releaseGroupId === a.chosen!.releaseGroupId)
-        .map((o) => {
-          const files = albumFiles(o.id)
-          return { id: o.id, title: o.title, folder: o.folder, fileCount: files.length, lossless: files.every((f) => f.lossless) }
-        })
+    ? listSummaries(root, "AND a.id != ? AND json_extract(a.summary, '$.chosen.releaseGroupId') = ?", a.id, a.chosen.releaseGroupId).map((o) => {
+        const files = albumFiles(o.id)
+        return { id: o.id, title: o.title, folder: o.folder, fileCount: files.length, lossless: files.every((f) => f.lossless) }
+      })
     : []
   const detail: AlbumDetail = {
     ...summary(a),
@@ -318,7 +327,7 @@ api.post('/albums/:id/fingerprint', (c) => {
 })
 
 api.get('/albums/:id/editions', async (c) => {
-  const a = getAlbum(c.req.param('id'))
+  const { album: a } = albumHome(c.req.param('id'))
   const rg = a?.chosen?.releaseGroupId ?? a?.candidates[0]?.release.releaseGroupId
   if (!rg) return c.json([])
   return c.json(await getEditions(rg))
@@ -422,7 +431,12 @@ api.post('/apply', async (c) => {
 
 api.get('/runs', (c) => c.json(listRuns()))
 api.post('/runs/:id/undo', (c) => {
-  const id = Number(c.req.param('id'))
+  const raw = c.req.param('id')
+  if (!/^\d+$/.test(raw)) throw new HttpError(400, 'Bad run id')
+  const id = Number(raw)
+  const run = db.prepare('SELECT root FROM runs WHERE id = ?').get(id) as { root: string } | undefined
+  // Only runs in the current library: undoing one from a previously chosen folder would move files the UI can't show.
+  if (!run || run.root !== libraryRoot()) throw new HttpError(404, 'Run not found')
   startJob('undo', (p) => undoRun(id, p))
   return c.json({ started: true })
 })
@@ -436,26 +450,33 @@ if (existsSync(dist)) {
   app.get('*', serveStatic({ path: path.relative(process.cwd(), path.join(dist, 'index.html')) }))
 }
 
+// A stray rejection would otherwise kill the process; launchd restarts it and the current run shows as interrupted.
+process.on('unhandledRejection', (reason) => console.error('Unhandled rejection (kept running):', reason))
+process.on('uncaughtExceptionMonitor', (err, origin) => console.error(`Fatal ${origin}:`, err))
+
 const interrupted = recoverInterruptedRuns()
 
 const openUrl = (url: string) =>
   import('node:child_process').then(({ spawn }) => spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: 'ignore', detached: true }).unref())
 
+// The tokenized link goes to a terminal, never to the LaunchAgent's log file (anyone who can read it could sign in).
+const showToken = !!process.stdout.isTTY || process.env.SLIMTUNES_OPEN === '1' || DEV
+
 const server = serve({ fetch: app.fetch, port: PORT, hostname: '127.0.0.1' }, () => {
   const uiPort = DEV ? 5173 : PORT
   const url = `http://127.0.0.1:${uiPort}/?t=${config.token}`
-  console.log(`\n  SlimTunes is running → ${url}\n`)
+  console.log(`\n  SlimTunes is running → ${showToken ? url : `http://127.0.0.1:${uiPort}/  (npm run service -- status prints the sign-in link)`}\n`)
   if (process.env.SLIMTUNES_OPEN === '1') void openUrl(url)
   // After a crash mid-apply, files moved but the database didn't catch up — rescan so the UI matches the disk.
   const root = config.settings.libraryRoot
-  if (interrupted && root && existsSync(root)) startPipeline(root)
+  if (interrupted && root && existsSync(root)) scanPipeline(root)
 })
 
 // Already running (e.g. as a background service)? Just open it instead of failing.
 server.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code !== 'EADDRINUSE') throw err
   const url = `http://127.0.0.1:${PORT}/?t=${config.token}`
-  console.log(`\n  SlimTunes is already running → ${url}\n`)
+  console.log(`\n  SlimTunes is already running → ${showToken ? url : `http://127.0.0.1:${PORT}/`}\n`)
   if (process.env.SLIMTUNES_OPEN === '1') void openUrl(url).then(() => process.exit(0))
   else process.exit(0)
 })

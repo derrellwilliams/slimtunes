@@ -22,7 +22,7 @@ The real install runs on the user's **2019 Intel Mac mini (x86_64)**. It's built
 | `npm start` | Run the server (opens the browser; prints link if already running) |
 | `npm test` | Vitest: unit tests + offline apply/undo round trips |
 | `npm run typecheck` / `npm run lint` | `tsc -b` / oxlint |
-| `npm run fixtures -- <dir>` | Generate a messy fake library (silent MP3/WAV, no ffmpeg) |
+| `npm run fixtures -- <dir> [--messy] [--albums N --tracks 10]` | Fake library (silent MP3/WAV, no ffmpeg). `--messy` adds the failure cases: a second copy of an organized album in `11-27/`, colliding destinations, a corrupt `.mp3`, a case-only rename, and a `chmod 000` `locked/` folder (`chmod 755` it before deleting). `--albums 2000` = 20k files for timing. |
 | `npm run service -- install\|uninstall\|restart\|status` | macOS LaunchAgent `com.slimtunes.server` |
 
 This Mac also runs a copy as the LaunchAgent from this repo, for testing (the real one is on the mini, see above). After changes: `npm run build && npm run service -- restart`. Log: `~/.slimtunes/server.log`. `service -- status` works in the sandbox; `restart` is untested there, so if it fails I run it myself.
@@ -38,22 +38,30 @@ This Mac also runs a copy as the LaunchAgent from this repo, for testing (the re
 
 | File | Role |
 |---|---|
-| `index.ts` | Routes, security middleware, startup (recover interrupted runs → auto-rescan). `/scan` runs scan → match as one pipeline. A `version` counter bumps on every album/state event; a plan built from an older version is `stale` and `/apply` refuses it. |
-| `scanner.ts` | Walk + incremental read (mtime/size cache) → `regroup()` into albums. Key: MBID, else album tag + folder (Disc N collapsed), else folder. Carries decisions across key changes. |
-| `musicbrainz.ts` | 1 req/s throttle, 30-day SQLite cache, UA is the project URL |
+| `index.ts` | Routes, security middleware, startup (recover interrupted runs → auto-rescan). `/scan` runs scan → match → plan as one locked pipeline (`startPipeline` in `events.ts`; other jobs get 409 between steps). A `version` counter bumps on every album/state event; a plan built from an older version is `stale` and `/apply` refuses it. Input checks: `rulesProblem()` (config.ts), `checkLibraryFolder()` (safepath.ts). |
+| `scanner.ts` | Walk + incremental read (mtime/size cache) → `regroup()` into albums. Key: MBID, else album tag + folder (Disc N collapsed), else folder. Carries decisions across key changes; an album whose file set changed resets to pending. `readTrack` throws on I/O errors (only parse errors mean "untagged"). |
+| `musicbrainz.ts` | 1 req/s throttle, 30-day SQLite cache, UA is the project URL. `fetchWithTimeout` (20 s) and retries live here; `net` holds the knobs tests shrink. |
 | `matcher.ts` | `align()` (greedy file↔track), `scoreRelease()`, issues, duplicates, fingerprint, singles |
-| `planner.ts` | Builds `ExecPlan` (ops: tags, move, art, rmdir). Also re-checks `applied` albums. Skips up-to-date files. |
-| `applier.ts` | Executes the plan with a journal; `undoRun()`; `recoverInterruptedRuns()` |
+| `planner.ts` | Builds `ExecPlan` (ops: tags, move, art, rmdir). Also re-checks `applied` albums. Skips up-to-date files. `Reserver` never lets a move land on a file that stays put, belongs to another album, or moves later: it picks `name (2).ext`. Albums matched to the same release: `claimTracks()` gives each release track to one file (in-place copy first, then most matched tracks, then lossless); other copies go to `_duplicates/` (per track, so split discs still merge). |
+| `applier.ts` | `preflight()` → executes the plan with a journal; per-file errors become `error` journal entries (`Run.problems`) and the run continues; `undoRun()`; `recoverInterruptedRuns()` |
 | `tagger.ts` | Sync taglib writes (temp copy + atomic rename) and snapshots for undo. **Only call via `tags-async.ts`**, which runs it in `tag-worker.ts` so the event loop never blocks. |
 | `cleanup.ts` | `isJunk` (incl. `._*`), async `emptyDirs` (skips hidden dirs) |
-| `coverart.ts` | CAA fetch + disk cache. A `.missing` marker is trusted for 30 days. |
-| `safepath.ts` | `assertInside(root, p)`. Every file op must go through it. |
+| `coverart.ts` | CAA fetch + disk cache. A `.missing` marker (written only on a 404) is trusted for 30 days. |
+| `safepath.ts` | `assertInside(root, p)` / `assertInsideAsync`. Every file op must go through one. Also `checkLibraryFolder` (refuses system/app folders). |
+| `util.ts` | `limit(n, items, fn)`: bounded concurrency. Use it (n = 8) for anything that touches many files. |
+| `db.ts` | SQLite. Albums keep `status` + a small `summary` column in step with `data` (via `putAlbum` only) so lists never parse full rows. |
 | `paths.ts` / `config.ts` | `~/.slimtunes` dirs / config.json (token, settings, rules, mode 600) |
 
 ## Invariants: don't break these
 
-- **Never block the event loop with file I/O.** Tag I/O goes through the worker. Long walks use `fs/promises`. Slow USB drives (FAT32) made the server look dead before this rule existed.
+- **Never block the event loop with file I/O.** Tag I/O goes through the worker (5-minute timeout per call). Long walks use `fs/promises`. Slow USB drives (FAT32) made the server look dead before this rule existed.
+- **Bound file concurrency with `limit(8, …)`.** A LaunchAgent's default limit is 256 open files; `EMFILE` used to be cached as "untagged". The plist raises it to 4096.
+- **Network calls always time out** (`fetchWithTimeout`). Retry network errors / 429 / 503; never cache "missing" on a 5xx.
 - **Every change to the user's library is a journaled op in the plan**, shown in the preview and undoable. No silent deletes on scan. The only exception is our own stale `.slimtunes-<hex>.<ext>` temp files.
+- **Journal before each op** (move, mkdir, rmdir). Undo skips entries whose op never happened. Exception: `create` is logged *after* the write, because undo deletes what it names.
+- **Preflight before apply:** a plan whose move would land on an existing file is refused before anything changes.
+- **One bad file never stops a run.** Per-file errors are recorded and shown; only run-wide errors (disk full, read-only or missing drive) abort.
+- **A scan never deletes rows it couldn't see:** a missing root throws, unreadable folders keep their rows, and a walk that finds 0 files refuses to wipe the library.
 - **Never delete user files.** Duplicates go to `_duplicates/`, extras to `_leftovers/`. Hidden folders are never touched.
 - **Files already in an album's destination folder (incl. our `cover.jpg`) are never moved as leftovers.**
 - **Never apply a stale plan.** Anything that can change a plan must emit an `album`/`albums`/`state` event so the version bumps. The Organize page rebuilds stale plans automatically.
@@ -63,6 +71,7 @@ This Mac also runs a copy as the LaunchAgent from this repo, for testing (the re
 ## Testing
 
 - Tests use an isolated `SLIMTUNES_HOME` (see `vitest.config.ts`) and run files serially (shared SQLite).
+- Network tests stub `fetch` (`vi.stubGlobal`) and shrink `net`. I/O-error tests mock `music-metadata` (see `tests/scan-safety.test.ts`). `applyPlan` takes `{ rename }` to inject move failures.
 - No network in tests. Fake a match by `putAlbum(...{ status: 'accepted', release, alignment: align(files, release) })`.
 - For real end-to-end checks, run a second server with `SLIMTUNES_HOME=$(mktemp -d) PORT=4798 node server/index.ts` against fixtures. **Never kill the user's server with broad `pkill` patterns.** Target the test PID.
 - Drive the API, not a browser.
@@ -71,6 +80,8 @@ This Mac also runs a copy as the LaunchAgent from this repo, for testing (the re
 
 - Design pass (reference: polar.sh) is the next planned work.
 - AcoustID fingerprinting has not been exercised on real data.
+- Undo restores paths, audio and tag values exactly, and removes tag blocks the write added. Files that already had tags can still differ inside the tag block itself, because taglib re-encodes it.
+- Node version and macOS version on the mini aren't recorded yet.
 - The Inbox (watched downloads folder) was removed on purpose to keep one folder and one flow. New music goes in the library folder, then Rescan. Don't bring it back without asking.
 - Only the most recent run can be undone.
 - `npx slimtunes` (running outside the repo) is untested.

@@ -224,6 +224,7 @@ export interface Run {
   albums: number
   ops: number
   source: 'manual' | 'inbox' // 'inbox' only on runs from before the Inbox feature was removed
+  problems: { path: string; message: string }[] // files that couldn't be tagged or moved; the rest of the run went ahead
 }
 
 export type ServerEvent =

@@ -41,6 +41,8 @@ export interface TagSnapshot {
   isCompilation: boolean
   mb: Record<string, string | undefined>
   pictures: { hash: string; mimeType: string; type: number; description: string }[]
+  /** TagTypes bit flags on disk before the write. Undo removes tag blocks the write added (e.g. ID3 on an untagged MP3). Missing in old journals. */
+  tagTypes?: number
 }
 
 const MB_FIELDS = [
@@ -100,6 +102,7 @@ export function snapshotTags(filePath: string): TagSnapshot {
       genres: t.genres ?? [],
       isCompilation: t.isCompilation,
       mb,
+      tagTypes: file.tagTypesOnDisk,
       pictures: (t.pictures ?? []).map((p) => {
         const bytes = p.data.toByteArray()
         const hash = createHash('sha1').update(bytes).digest('hex')
@@ -171,5 +174,10 @@ export function restoreTags(filePath: string, s: TagSnapshot) {
       )
       return pic
     })
+    // Tag blocks that weren't there before the write (an untagged file gets ID3v2 + ID3v1): remove them, not just empty them.
+    if (s.tagTypes !== undefined) {
+      const added = file.tagTypes & ~s.tagTypes
+      if (added) file.removeTags(added)
+    }
   })
 }

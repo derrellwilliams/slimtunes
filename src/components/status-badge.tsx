@@ -27,8 +27,6 @@ const TONE: Record<AlbumStatus, string> = {
   skipped: 'bg-muted text-muted-foreground',
 }
 
-export const statusLabel = (s: AlbumStatus) => LABEL[s]
-
 export function StatusBadge({ status, className }: { status: AlbumStatus; className?: string }) {
   return (
     <span className={cn('inline-flex h-5 items-center rounded-full px-2 text-[0.625rem] leading-none font-bold tracking-[0.08em] uppercase [font-stretch:115%]', TONE[status], className)}>

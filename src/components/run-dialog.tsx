@@ -1,6 +1,6 @@
 import { AlertTriangle, Check, FileAudio, Image, Loader2, RotateCcw, Tags } from 'lucide-react'
-import type { ComponentType } from 'react'
-import type { Run } from '../../shared/types'
+import { type ComponentType, useEffect, useRef, useState } from 'react'
+import type { Job, Run } from '../../shared/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api, useServerEvents } from '@/lib/api'
@@ -17,11 +17,34 @@ import { cn } from '@/lib/utils'
 export function RunDialog() {
   const run = useRun()
   const job = useJob()
+  const latestJob = useRef(job)
+  useEffect(() => {
+    latestJob.current = job
+  }, [job])
   const { go } = useApp()
 
+  // Files that couldn't be tagged or moved in the run that just finished (the rest went ahead).
+  const [problems, setProblems] = useState<Run['problems']>([])
+  // The job as it was when our request was accepted. Any later finished job of the same kind is ours.
+  const armed = useRef<{ job: Job | null } | null>(null)
+
+  const complete = (j: Job) => {
+    if (run?.phase !== 'running' || j.kind !== run.request.kind || j.status === 'running') return
+    armed.current = null
+    if (j.status === 'done' && run.request.kind === 'apply')
+      void api<Run[]>('/runs')
+        .then((runs) => setProblems(runs[0]?.problems ?? []))
+        .catch(() => {})
+    updateRun(j.status === 'done' ? { phase: 'done' } : { phase: 'error', error: j.message })
+  }
+
   useServerEvents((e) => {
-    if (run?.phase !== 'running' || e.type !== 'job' || !e.job || e.job.kind !== run.request.kind || e.job.status === 'running') return
-    updateRun(e.job.status === 'done' ? { phase: 'done' } : { phase: 'error', error: e.job.message })
+    if (e.type === 'job' && e.job) complete(e.job)
+  })
+  // The SSE event can be missed (a dropped connection, a server restart). /state carries the job too and is
+  // refetched on reconnect, so finish from that as well rather than spin on "running" forever.
+  useEffect(() => {
+    if (armed.current && job && job !== armed.current.job) complete(job)
   })
 
   if (!run) return null
@@ -30,9 +53,13 @@ export function RunDialog() {
   const start = async (req: RunRequest = r) => {
     if (req !== r) openRun(req)
     updateRun({ phase: 'running', error: undefined })
+    setProblems([])
+    armed.current = null
     try {
       if (req.kind === 'apply') await api('/apply', { body: { exclude: req.exclude } })
       else await api(`/runs/${req.runId}/undo`, { body: {} })
+      // The server has started our job by now, so a finished job that shows up from here on is this one.
+      armed.current = { job: latestJob.current }
     } catch (e) {
       updateRun({ phase: 'error', error: (e as Error).message })
     }
@@ -129,13 +156,20 @@ export function RunDialog() {
               <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-success text-background">
                 <Check className="size-5" strokeWidth={2.5} />
               </div>
-              <DialogTitle>{r.kind === 'apply' ? 'Your library is organized' : 'Everything is back where it was'}</DialogTitle>
+              <DialogTitle>
+                {r.kind === 'apply'
+                  ? problems.length
+                    ? `Organized with ${plural(problems.length, 'problem')}`
+                    : 'Your library is organized'
+                  : 'Everything is back where it was'}
+              </DialogTitle>
               <DialogDescription>
                 {r.kind === 'apply'
                   ? `${plural(r.albums, 'album')} filed, ${plural(r.counts.moves, 'file')} moved, ${plural(r.counts.art, 'cover')} added.`
                   : `${plural(r.albums, 'album')} restored with their original names, tags and art.`}
               </DialogDescription>
             </DialogHeader>
+            {r.kind === 'apply' && problems.length > 0 && <ProblemList problems={problems} />}
             <DialogFooter>
               {r.kind === 'apply' && (
                 <Button variant="outline" onClick={() => void undoLatest()}>
@@ -181,5 +215,21 @@ function Stat({ icon: Icon, label, n }: { icon: ComponentType<{ className?: stri
       <div className="text-2xl leading-none font-bold tracking-[-0.02em] tabular-nums [font-stretch:125%]">{n.toLocaleString()}</div>
       <div className="type-label mt-2 text-muted-foreground">{label}</div>
     </div>
+  )
+}
+
+/** Files a run skipped, with the reason in plain English. Shared with History. */
+export function ProblemList({ problems }: { problems: Run['problems'] }) {
+  return (
+    <ul className="max-h-48 space-y-2 overflow-y-auto rounded-lg border bg-muted/30 px-3 py-2.5">
+      {problems.map((p, i) => (
+        <li key={i}>
+          <div className="type-path truncate" title={p.path}>
+            {p.path.split('/').pop()}
+          </div>
+          <div className="type-caption text-muted-foreground">{p.message.replace(/^.*?: /, '')}</div>
+        </li>
+      ))}
+    </ul>
   )
 }

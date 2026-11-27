@@ -10,14 +10,29 @@ export function emit(e: ServerEvent) {
 
 let current: Job | null = null
 let lastEmit = 0
+/** Held by a multi-step pipeline (scan → match → plan) so nothing else can start between its steps. */
+let reserved = false
 
 export function currentJob() {
   return current
 }
 
+/** True while a job or a pipeline holds the lock. */
+export function isBusy() {
+  return current?.status === 'running' || reserved
+}
+
+function assertIdle() {
+  if (current?.status === 'running' || reserved) throw new HttpError(409, `Busy: ${current?.kind ?? 'another job'} is still running`)
+}
+
 /** Run one job at a time; progress is broadcast over SSE (throttled). */
 export async function runJob<T>(kind: JobKind, fn: (progress: (done: number, total: number, message?: string) => void) => Promise<T>) {
-  if (current?.status === 'running') throw new HttpError(409, `Busy: ${current.kind} is still running`)
+  assertIdle()
+  return execute(kind, fn)
+}
+
+async function execute<T>(kind: JobKind, fn: (progress: (done: number, total: number, message?: string) => void) => Promise<T>) {
   current = { kind, status: 'running', done: 0, total: 0, message: '' }
   emit({ type: 'job', job: current })
   const progress = (done: number, total: number, message = '') => {
@@ -43,8 +58,25 @@ export async function runJob<T>(kind: JobKind, fn: (progress: (done: number, tot
 
 /** Fire-and-forget wrapper: the HTTP request returns immediately, the UI follows along via SSE. */
 export function startJob(kind: JobKind, fn: Parameters<typeof runJob>[1]) {
-  if (current?.status === 'running') throw new HttpError(409, `Busy: ${current.kind} is still running`)
+  assertIdle()
   runJob(kind, fn).catch(() => {})
+}
+
+type Step = <T>(kind: JobKind, fn: (progress: (done: number, total: number, message?: string) => void) => Promise<T>) => Promise<T>
+
+/**
+ * Run several jobs back to back as one unit: other jobs get a 409 until the last step finishes, instead of
+ * slipping into the gap between steps (which used to make the next step 409 and silently never run).
+ * Throws 409 right away if something is already running. Errors are logged, not dropped.
+ */
+export function startPipeline(name: string, body: (step: Step) => Promise<void>): Promise<void> {
+  assertIdle()
+  reserved = true
+  return body(execute)
+    .catch((err) => console.error(`${name} stopped:`, err instanceof Error ? err.message : err))
+    .finally(() => {
+      reserved = false
+    })
 }
 
 export class HttpError extends Error {

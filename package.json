@@ -19,32 +19,32 @@
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@fontsource-variable/strichpunkt-sans": "^5.3.0",
     "@fontsource/unifrakturcook": "^5.3.0",
-    "@hono/node-server": "^2.1.5",
+    "@hono/node-server": "^2.1.11",
     "class-variance-authority": "^0.7.1",
     "cmdk": "^1.1.1",
-    "cn": "^0.5.1",
-    "hono": "^4.13.14",
-    "lucide-react": "^1.65.0",
-    "music-metadata": "^12.3.2",
+    "cn": "^0.5.2",
+    "hono": "^4.13.19",
+    "lucide-react": "^1.77.0",
+    "music-metadata": "^12.7.0",
     "node-taglib-sharp": "^6.0.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "sonner": "^2.0.8"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.3",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.1.2",
-    "concurrently": "^10.0.6",
-    "oxlint": "^1.89.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.0.7",
+    "oxlint": "^1.94.0",
     "shadcn": "^4.23.0",
     "tailwindcss": "^4.3.3",
     "tw-animate-css": "^1.4.0",
     "typescript": "~7.0.2",
-    "vite": "^8.3.5",
-    "vitest": "^5.0.5"
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
   },
   "description": "Clean up, MusicBrainz-match and organize your music library.",
   "license": "MIT",
@@ -59,5 +59,8 @@
   ],
   "engines": {
     "node": ">=23.6"
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
   }
 }

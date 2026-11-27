@@ -1,6 +1,7 @@
 import { RotateCcw } from 'lucide-react'
 import type { Run } from '../../shared/types'
 import { PageHeader } from '@/components/page-header'
+import { ProblemList } from '@/components/run-dialog'
 import { Button } from '@/components/ui/button'
 import { useApi } from '@/lib/api'
 import { isRunning, useJob } from '@/lib/job'
@@ -32,11 +33,21 @@ export function HistoryPage() {
           {runs.map((r) => (
             <div key={r.id} className="flex items-center gap-4 border-b px-5 py-3 text-sm last:border-b-0">
               <div className="w-44 shrink-0 tabular-nums text-muted-foreground">{new Date(r.createdAt).toLocaleString()}</div>
-              <div className="flex-1">
+              <div className="min-w-0 flex-1">
                 {plural(r.albums, 'album')} · {plural(r.ops, 'change')}
                 {r.source === 'inbox' && <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">from inbox</span>}
+                {r.problems.length > 0 && (
+                  <details className="mt-1">
+                    <summary className="type-caption cursor-pointer text-muted-foreground">{plural(r.problems.length, 'file')} skipped</summary>
+                    <div className="mt-2">
+                      <ProblemList problems={r.problems} />
+                    </div>
+                  </details>
+                )}
               </div>
-              <div className={cn('w-36 text-right', STATUS[r.status].tone)}>{STATUS[r.status].label}</div>
+              <div className={cn('w-36 text-right', STATUS[r.status].tone)}>
+                {r.status === 'applied' && r.problems.length ? `Organized with ${plural(r.problems.length, 'problem')}` : STATUS[r.status].label}
+              </div>
               <div className="w-24 text-right">
                 {r.id === undoable && (
                   <Button size="sm" variant="outline" disabled={busy} onClick={() => openRun({ kind: 'undo', runId: r.id, albums: r.albums })}>

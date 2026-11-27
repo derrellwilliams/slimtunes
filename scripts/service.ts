@@ -1,7 +1,7 @@
 // Keep SlimTunes running in the background on macOS (starts at login, restarts if it crashes).
 // Usage: npm run service -- install | uninstall | status | open
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
@@ -37,6 +37,11 @@ function plist() {
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ProcessType</key><string>Background</string>
+  <!-- launchd's default soft limit is 256 open files; scans and applies on big libraries need more headroom. -->
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key><integer>4096</integer>
+  </dict>
   <key>StandardOutPath</key><string>${xml(logPath)}</string>
   <key>StandardErrorPath</key><string>${xml(logPath)}</string>
 </dict>
@@ -44,6 +49,7 @@ function plist() {
 `
 }
 
+const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 const isLoaded = () => spawnSync('launchctl', ['print', `${domain}/${LABEL}`], { stdio: 'ignore' }).status === 0
 
 function url() {
@@ -64,9 +70,21 @@ if (cmd === 'install') {
   }
   mkdirSync(path.dirname(plistPath), { recursive: true })
   mkdirSync(dataDir, { recursive: true, mode: 0o700 })
-  if (isLoaded()) spawnSync('launchctl', ['bootout', `${domain}/${LABEL}`], { stdio: 'ignore' })
+  // bootout returns before launchd has finished unloading; bootstrapping too soon fails with "5: Input/output error".
+  if (isLoaded()) {
+    spawnSync('launchctl', ['bootout', `${domain}/${LABEL}`], { stdio: 'ignore' })
+    for (let i = 0; i < 50 && isLoaded(); i++) sleep(100)
+  }
+  // launchd would create the log world-readable (644). It holds errors with file paths, so keep it to this user.
+  closeSync(openSync(logPath, 'a', 0o600))
+  chmodSync(logPath, 0o600)
   writeFileSync(plistPath, plist())
-  execFileSync('launchctl', ['bootstrap', domain, plistPath])
+  try {
+    execFileSync('launchctl', ['bootstrap', domain, plistPath], { stdio: 'pipe' })
+  } catch {
+    sleep(2000)
+    execFileSync('launchctl', ['bootstrap', domain, plistPath])
+  }
   console.log(`SlimTunes now runs in the background and starts when you log in.\nLog: ${logPath}`)
   setTimeout(() => console.log(`Open it: ${url()}`), 1500)
 } else if (cmd === 'uninstall') {

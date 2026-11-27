@@ -151,7 +151,7 @@ function stripTracks(r: ReleaseSummary): ReleaseSummary {
   return rest
 }
 
-function applyResult(album: AlbumRow, candidates: Awaited<ReturnType<typeof evaluate>>, rules: Rules, dupes: TrackFile[]) {
+async function applyResult(album: AlbumRow, candidates: Awaited<ReturnType<typeof evaluate>>, rules: Rules, dupes: TrackFile[]) {
   const best = candidates[0]
   const base: Issue[] = album.issues.filter((i) => i.kind === 'untagged' || i.kind === 'duplicate-album')
   if (dupes.length)
@@ -171,7 +171,7 @@ function applyResult(album: AlbumRow, candidates: Awaited<ReturnType<typeof eval
   album.alignment = best.alignment
   album.issues = [...base, ...(best.full && best.alignment ? issuesFor(best.full, best.alignment, best.confidence, rules) : [])]
   album.status = best.confidence >= rules.autoAcceptThreshold && best.full ? 'matched' : 'review'
-  if (best.full && isSingleFileRip(albumFiles(album.id), best.full)) {
+  if (best.full && (await isSingleFileRip(albumFiles(album.id), best.full))) {
     album.status = 'review'
     album.issues = [
       ...base,
@@ -218,7 +218,7 @@ export async function matchAlbum(root: string, id: string, rules: Rules, opts: {
       candidates.sort((a, b) => b.confidence - a.confidence)
     }
   }
-  applyResult(album, candidates, rules, dupes)
+  await applyResult(album, candidates, rules, dupes)
   putAlbum(root, album)
   emit({ type: 'album', id })
 }

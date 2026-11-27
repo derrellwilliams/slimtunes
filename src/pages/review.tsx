@@ -17,7 +17,7 @@ import {
   Search,
   SkipForward,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   type AlbumDetail,
@@ -57,7 +57,12 @@ export function ReviewPage() {
     [albums],
   )
   const [current, setCurrent] = useState<string | null>(param)
-  useEffect(() => setCurrent(param), [param])
+  // Follow the URL: when the route's album changes, select it (adjusting state during render, not in an effect).
+  const [routeParam, setRouteParam] = useState(param)
+  if (param !== routeParam) {
+    setRouteParam(param)
+    setCurrent(param)
+  }
   // Fall through to the first album in the queue when nothing (or a finished album) is selected.
   const id = current && (queue.some((a) => a.id === current) || current === param) ? current : (queue[0]?.id ?? null)
   const index = queue.findIndex((a) => a.id === id)
@@ -204,7 +209,6 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
   const { data: album } = useApi<AlbumDetail>(`/albums/${id}`, (e) => (e.type === 'album' && e.id === id) || (e.type === 'job' && e.job?.kind === 'fingerprint' && e.job.status !== 'running'))
   const [selected, setSelected] = useState<string | null>(null)
   const [compared, setCompared] = useState<Record<string, Comparison>>({})
-  const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [search, setSearch] = useState(false)
   const [editions, setEditions] = useState(false)
@@ -219,14 +223,26 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
     return null
   }, [album, selId, compared])
 
+  // Each release is fetched once. A failure stays failed until "Try again", so an unreachable MusicBrainz
+  // doesn't turn into a request (and a toast) every second.
+  const requested = useRef(new Set<string>())
+  const [failed, setFailed] = useState<Record<string, string>>({})
+  const load = useCallback(
+    (releaseId: string) => {
+      requested.current.add(releaseId)
+      api<Comparison>(`/albums/${id}/compare/${releaseId}`)
+        .then((r) => setCompared((c) => ({ ...c, [releaseId]: r })))
+        .catch((e: Error) => setFailed((f) => ({ ...f, [releaseId]: e.message })))
+    },
+    [id],
+  )
   useEffect(() => {
-    if (!selId || view || loading) return
-    setLoading(true)
-    api<Comparison>(`/albums/${id}/compare/${selId}`)
-      .then((r) => setCompared((c) => ({ ...c, [selId]: r })))
-      .catch((e) => toast.error(e.message))
-      .finally(() => setLoading(false))
-  }, [selId, view, loading, id])
+    if (selId && !view && !requested.current.has(selId)) load(selId)
+  }, [selId, view, load])
+  const retry = (releaseId: string) => {
+    setFailed((f) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== releaseId)))
+    load(releaseId)
+  }
 
   const act = useCallback(
     async (fn: () => Promise<unknown>, done = true) => {
@@ -404,6 +420,15 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
               <NoCandidates canFingerprint={canFingerprint} fingerprinting={fingerprinting} onSearch={() => setSearch(true)} onFingerprint={() => void fingerprint()} onSetup={() => go('settings')} />
               <FileList title="Your files" files={album.files} />
             </>
+          ) : !view && failed[selId] ? (
+            <div className="flex h-48 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+              <span className="flex items-center">
+                <AlertTriangle className="mr-2 size-4 text-warning" /> Couldn’t load the tracklist: {failed[selId]}
+              </span>
+              <Button variant="outline" size="sm" onClick={() => retry(selId)}>
+                Try again
+              </Button>
+            </div>
           ) : !view ? (
             <div className="flex h-48 items-center justify-center text-sm text-muted-foreground">
               <Loader2 className="mr-2 size-4 animate-spin" /> Loading tracklist…

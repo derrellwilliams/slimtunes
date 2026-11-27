@@ -45,16 +45,26 @@ export async function api<T = unknown>(path: string, init?: { method?: string; b
 type Listener = (e: ServerEvent) => void
 const listeners = new Set<Listener>()
 let source: EventSource | null = null
+let dropped = false
+const dispatch = (e: ServerEvent) => {
+  for (const l of listeners) l(e)
+}
 function connect() {
   if (source) return
   source = new EventSource(`/api/events?t=${encodeURIComponent(token())}`)
-  source.onmessage = (m) => {
-    const e = JSON.parse(m.data) as ServerEvent
-    for (const l of listeners) l(e)
+  source.onopen = () => {
+    if (!dropped) return
+    dropped = false
+    // Events sent while we were disconnected (a server restart, a finished job, new matches) are gone:
+    // tell everyone to refetch instead.
+    dispatch({ type: 'state' })
+    dispatch({ type: 'albums' })
   }
+  source.onmessage = (m) => dispatch(JSON.parse(m.data) as ServerEvent)
   source.onerror = () => {
     source?.close()
     source = null
+    dropped = true
     setTimeout(connect, 2000)
   }
 }
@@ -75,16 +85,22 @@ export function useApi<T>(path: string | null, refreshOn: (e: ServerEvent) => bo
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [loading, setLoading] = useState(false)
+  // Responses can arrive out of order (a slow refetch finishing after a newer one): only the latest request wins.
+  const seq = useRef(0)
   const reload = useCallback(async () => {
     if (!path) return
+    const mine = ++seq.current
     setLoading(true)
     try {
-      setData(await api<T>(path))
+      const next = await api<T>(path)
+      if (mine !== seq.current) return
+      setData(next)
       setError(null)
     } catch (e) {
+      if (mine !== seq.current) return
       setError(e as ApiError)
     } finally {
-      setLoading(false)
+      if (mine === seq.current) setLoading(false)
     }
   }, [path])
   useEffect(() => {

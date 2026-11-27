@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { config } from './config.ts'
+import { fetchWithTimeout } from './musicbrainz.ts'
 
 const run = promisify(execFile)
 
@@ -41,7 +42,7 @@ export async function lookup(fp: { duration: number; fingerprint: string }): Pro
     duration: String(Math.round(fp.duration)),
     fingerprint: fp.fingerprint,
   })
-  const res = await fetch('https://api.acoustid.org/v2/lookup', { method: 'POST', body })
+  const res = await fetchWithTimeout('https://api.acoustid.org/v2/lookup', { method: 'POST', body })
   const json = (await res.json()) as { status: string; error?: { message: string }; results?: { score: number; recordings?: AcoustidRecording[] }[] }
   if (json.status !== 'ok') throw new Error(`AcoustID: ${json.error?.message ?? 'lookup failed'}`)
   return (json.results ?? []).map((r) => ({ score: r.score, recordings: r.recordings ?? [] }))

@@ -1,7 +1,7 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { Plan, PlanAlbum, PlanOp, Release, ReleaseTrack, Rules, TrackFile } from '../shared/types.ts'
-import { albumFiles, db, listAlbums, putAlbum } from './db.ts'
+import { type AlbumRow, albumFiles, db, listAlbums, putAlbum } from './db.ts'
 import { AUDIO_EXT, ext, inSpecialDir } from './scanner.ts'
 import { emptyDirs, isJunk } from './cleanup.ts'
 import { coverKnownMissing } from './coverart.ts'
@@ -18,14 +18,14 @@ export function genreKey(genres: string[] | undefined): string {
 }
 
 /** A whole album ripped to one file with a .cue sheet. SlimTunes can't split it, so it's filed as-is. */
-export function isSingleFileRip(files: TrackFile[], release: Release) {
+export async function isSingleFileRip(files: TrackFile[], release: Release) {
   if (files.length !== 1 || release.tracks.length <= 2) return false
   // A lone track from a bigger album is not a rip: require the file to span most of the album, or a .cue next to it.
   const [f] = files
   const total = release.tracks.reduce((n, t) => n + (t.length ?? 0), 0)
   if (f.duration && total) return f.duration > total * 0.5
   try {
-    return readdirSync(path.dirname(f.path)).some((n) => n.toLowerCase().endsWith('.cue'))
+    return (await readdir(path.dirname(f.path))).some((n) => n.toLowerCase().endsWith('.cue'))
   } catch {
     return false
   }
@@ -108,21 +108,43 @@ export function tagValuesFor(release: Release, track: ReleaseTrack, rules: Rules
   }
 }
 
-/** Reserve unique destinations, case-insensitively (APFS/SMB are usually case-insensitive). */
+/**
+ * Reserve unique destinations, case-insensitively (APFS/SMB are usually case-insensitive).
+ * A path that exists on disk is free only if the file there is the one moving, or is planned to move away
+ * *earlier* in the op list. Anything else (a file already in place, a file of an album outside this plan, a file
+ * that moves later) keeps its spot and the newcomer gets "name (2).ext". moveFile never overwrites, so a wrong
+ * guess here would stop the run mid-way.
+ */
 class Reserver {
   private taken = new Set<string>()
-  private sources: Set<string>
-  constructor(sources: string[]) {
-    this.sources = new Set(sources.map((s) => s.toLowerCase()))
+  private movedAway = new Set<string>()
+  /** Lowercased names in each destination folder, read once (async) instead of an existsSync per file. */
+  private dirs = new Map<string, Promise<Set<string>>>()
+  private onDisk(p: string) {
+    const dir = path.dirname(p)
+    let names = this.dirs.get(dir)
+    if (!names) {
+      names = readdir(dir).then((n) => new Set(n.map((x) => x.toLowerCase())), () => new Set<string>())
+      this.dirs.set(dir, names)
+    }
+    return names.then((n) => n.has(path.basename(p).toLowerCase()))
   }
-  reserve(dest: string, source: string): string {
+  /** `p` stays where it is: nobody else may land on it. */
+  hold(p: string) {
+    this.taken.add(p.toLowerCase())
+  }
+  /** `p` is planned to move, so later ops may land on it. */
+  vacate(p: string) {
+    this.movedAway.add(p.toLowerCase())
+  }
+  async reserve(dest: string, source: string): Promise<string> {
     const extName = path.extname(dest)
     const stem = dest.slice(0, dest.length - extName.length)
     for (let n = 1; ; n++) {
       const candidate = n === 1 ? dest : `${stem} (${n})${extName}`
       const key = candidate.toLowerCase()
-      const onDisk = existsSync(candidate) && key !== source.toLowerCase() && !this.sources.has(key)
-      if (!this.taken.has(key) && !onDisk) {
+      const occupied = key !== source.toLowerCase() && !this.movedAway.has(key) && (await this.onDisk(candidate))
+      if (!this.taken.has(key) && !occupied) {
         this.taken.add(key)
         return candidate
       }
@@ -150,22 +172,23 @@ function changes(f: TrackFile, v: TagValues): Record<string, [string, string]> {
 }
 
 /** Non-audio files sitting next to the album's files. Shared folders (several albums) are never emptied wholesale. */
-function leftoversFor(srcRoot: string, files: TrackFile[]) {
+async function leftoversFor(srcRoot: string, files: TrackFile[]) {
   const dirs = [...new Set(files.map((f) => path.dirname(f.path)))]
-  const out: { path: string; dir: string; shared: boolean }[] = []
-  const owner = db.prepare('SELECT COUNT(DISTINCT album_id) AS n FROM tracks WHERE root = ? AND path LIKE ? ESCAPE ?')
+  const out: { path: string; dir: string; shared: boolean; owners: string[] }[] = []
+  const owner = db.prepare('SELECT DISTINCT album_id AS id FROM tracks WHERE root = ? AND path LIKE ? ESCAPE ? AND album_id IS NOT NULL')
   for (const dir of dirs) {
     const like = dir.replace(/[\\%_]/g, (c) => `\\${c}`) + path.sep + '%'
-    const n = (owner.get(srcRoot, like, '\\') as { n: number }).n
+    const owners = (owner.all(srcRoot, like, '\\') as { id: string }[]).map((r) => r.id)
+    const n = owners.length
     let entries
     try {
-      entries = readdirSync(dir, { withFileTypes: true })
+      entries = await readdir(dir, { withFileTypes: true })
     } catch {
       continue
     }
     for (const e of entries) {
       if (!e.isFile() || e.name.startsWith('.') || isJunk(e.name) || AUDIO_EXT.has(ext(e.name))) continue
-      out.push({ path: path.join(dir, e.name), dir, shared: n > 1 })
+      out.push({ path: path.join(dir, e.name), dir, shared: n > 1, owners })
     }
   }
   return out
@@ -201,11 +224,73 @@ export function settleOrganized(plan: ExecPlan): number {
   return n
 }
 
+/**
+ * For every release track, the one file that keeps it when several albums matched the same release.
+ * Preference: the copy already in its organized place, then the album with more matched tracks, then more lossless files.
+ */
+async function claimTracks(albums: AlbumRow[], filesOf: Map<string, TrackFile[]>, eligible: (a: AlbumRow) => boolean, rules: Rules, destRoot: string) {
+  const byRelease = new Map<string, AlbumRow[]>()
+  for (const a of albums) {
+    if (!a.release || !a.alignment || !eligible(a) || !['matched', 'accepted', 'applied'].includes(a.status)) continue
+    const group = byRelease.get(a.release.id)
+    if (group) group.push(a)
+    else byRelease.set(a.release.id, [a])
+  }
+  const owner = new Map<string, string>()
+  for (const group of byRelease.values()) {
+    if (group.length < 2) continue
+    const ranked = []
+    for (const a of group) {
+      const files = filesOf.get(a.id) ?? []
+      if (await isSingleFileRip(files, a.release!)) continue // a one-file rip doesn't map tracks to files
+      const byTrack = new Map(a.release!.tracks.map((t) => [t.id, t]))
+      let inPlace = 0
+      let matched = 0
+      for (const x of a.alignment!) {
+        const t = x.trackId && byTrack.get(x.trackId)
+        const f = t && files.find((y) => y.path === x.filePath)
+        if (!t || !f || a.duplicateFiles.includes(f.path)) continue
+        matched++
+        if (path.join(destRoot, `${destFor(a.release!, t, rules)}.${f.format}`).toLowerCase() === f.path.toLowerCase()) inPlace++
+      }
+      ranked.push({ a, files, inPlace, matched, lossless: files.filter((f) => f.lossless).length })
+    }
+    ranked.sort((x, y) => y.inPlace - x.inPlace || y.matched - x.matched || y.lossless - x.lossless || x.a.id.localeCompare(y.a.id))
+    for (const { a, files } of ranked)
+      for (const x of a.alignment!) {
+        const key = `${a.release!.id}|${x.trackId}`
+        if (x.trackId && !owner.has(key) && files.some((f) => f.path === x.filePath) && !a.duplicateFiles.includes(x.filePath)) owner.set(key, x.filePath)
+      }
+  }
+  return owner
+}
+
 export async function buildPlan(o: BuildPlanOptions): Promise<ExecPlan> {
   const { rules, srcRoot, destRoot } = o
-  const albums = listAlbums(srcRoot).filter((a) => !o.albumIds || o.albumIds.includes(a.id))
-  const allSources = (db.prepare('SELECT path FROM tracks WHERE root = ?').all(srcRoot) as { path: string }[]).map((r) => r.path)
-  const reserve = new Reserver(allSources)
+  const all = listAlbums(srcRoot)
+  const albums = all.filter((a) => !o.albumIds || o.albumIds.includes(a.id))
+  const inPlan = new Set(albums.map((a) => a.id))
+  const statusOf = new Map(all.map((a) => [a.id, a]))
+  /** Organized already, or will be by this plan. */
+  const organized = (id: string) => {
+    const a = statusOf.get(id)
+    if (!a) return false
+    if (a.status === 'applied') return true
+    if (!inPlan.has(id)) return false
+    return a.status === 'duplicate' || a.status === 'singles' || ((a.status === 'matched' || a.status === 'accepted') && !!a.release && !!a.alignment)
+  }
+  // Two albums matched to the same release (a second copy in a download folder, an old iPod dump): each release track is
+  // kept by one file, and other copies of it go to _duplicates instead of becoming "01 - Song (2).mp3". Per track, so
+  // disc 1 and disc 2 in separate folders still merge into one album.
+  const filesOf = new Map<string, TrackFile[]>()
+  for (const a of all) if (inPlan.has(a.id) || a.status === 'applied') filesOf.set(a.id, albumFiles(a.id))
+  const trackOwner = await claimTracks(all, filesOf, (a) => (inPlan.has(a.id) || a.status === 'applied') && a.status !== 'duplicate', rules, destRoot)
+  const isCopy = (a: AlbumRow, f: TrackFile) => {
+    const trackId = a.alignment?.find((x) => x.filePath === f.path)?.trackId
+    const owner = trackId && a.release ? trackOwner.get(`${a.release.id}|${trackId}`) : undefined
+    return !!owner && owner !== f.path
+  }
+  const reserve = new Reserver()
   const ops: PlanOp[] = []
   const planAlbums: PlanAlbum[] = []
   const tagValues: Record<string, TagValues> = {}
@@ -215,24 +300,32 @@ export async function buildPlan(o: BuildPlanOptions): Promise<ExecPlan> {
   const toLeftovers = (p: string) => path.join(destRoot, '_leftovers', path.relative(srcRoot, p))
 
   for (const a of albums) {
-    const files = albumFiles(a.id)
+    const files = filesOf.get(a.id) ?? albumFiles(a.id)
     if (!files.length) continue
     const pa: PlanAlbum = { albumId: a.id, title: a.title, artist: a.artist, releaseId: null, destFolder: '', moves: [], tagChanges: 0, leftovers: [], duplicates: [] }
-    const move = (from: string, to: string, bucket: 'moves' | 'leftovers' | 'duplicates') => {
+    const move = async (from: string, to: string, bucket: 'moves' | 'leftovers' | 'duplicates') => {
       // Already parked in _duplicates/_leftovers: never move it again (that nested _duplicates/_duplicates/… on every run).
-      if (from === to || scheduledMoves.has(from) || inSpecialDir(destRoot, from) || inSpecialDir(srcRoot, from)) return
-      const dest = reserve.reserve(to, from)
-      if (dest === from) return
+      if (scheduledMoves.has(from)) return
+      if (from === to || inSpecialDir(destRoot, from) || inSpecialDir(srcRoot, from)) return reserve.hold(from)
+      const dest = await reserve.reserve(to, from)
+      if (dest === from) return reserve.hold(from)
       ops.push({ kind: 'move', from, to: dest, albumId: a.id })
       scheduledMoves.add(from)
+      reserve.vacate(from)
       pa[bucket].push({ from, to: dest })
       sourceDirs.add(path.dirname(from))
     }
 
-    if (a.status === 'duplicate') {
+    const matched = (a.status === 'matched' || a.status === 'accepted' || a.status === 'applied') && !!a.release && !!a.alignment
+    const aligned0 = matched ? files.filter((f) => a.alignment!.some((x) => x.filePath === f.path && x.trackId)) : []
+    // Every matched track is already covered by another copy: the whole album is a duplicate.
+    const wholeCopy = aligned0.length > 0 && aligned0.every((f) => isCopy(a, f))
+    if (wholeCopy && rules.duplicates === 'leave') continue
+
+    if (a.status === 'duplicate' || wholeCopy) {
       pa.destFolder = path.join('_duplicates', a.folder)
-      for (const f of files) move(f.path, toDupes(f.path), 'duplicates')
-      for (const l of leftoversFor(srcRoot, files)) if (!l.shared) move(l.path, toDupes(l.path), 'leftovers')
+      for (const f of files) await move(f.path, toDupes(f.path), 'duplicates')
+      for (const l of await leftoversFor(srcRoot, files)) if (!l.shared) await move(l.path, toDupes(l.path), 'leftovers')
     } else if ((a.status === 'matched' || a.status === 'accepted' || a.status === 'applied') && a.release && a.alignment) {
       // Organized albums are re-checked too: missing covers come back, rule changes apply, and anything already right is skipped.
       const release = a.release
@@ -241,10 +334,10 @@ export async function buildPlan(o: BuildPlanOptions): Promise<ExecPlan> {
       const aligned = new Map(a.alignment.map((x) => [x.filePath, x.trackId]))
       let folderAbs = ''
       pa.releaseId = release.id
-      const singleFile = isSingleFileRip(files, release)
+      const singleFile = await isSingleFileRip(files, release)
       for (const f of files) {
-        if (a.duplicateFiles.includes(f.path)) {
-          if (rules.duplicates === 'move-to-duplicates') move(f.path, toDupes(f.path), 'duplicates')
+        if (a.duplicateFiles.includes(f.path) || isCopy(a, f)) {
+          if (rules.duplicates === 'move-to-duplicates') await move(f.path, toDupes(f.path), 'duplicates')
           continue
         }
         if (singleFile) {
@@ -252,7 +345,7 @@ export async function buildPlan(o: BuildPlanOptions): Promise<ExecPlan> {
           const first = release.tracks[0]
           const albumDir = path.dirname(path.join(destRoot, destFor(release, first, rules)))
           folderAbs = rules.multiDisc === 'subfolder' && release.discCount > 1 ? path.dirname(albumDir) : albumDir
-          move(f.path, path.join(folderAbs, path.basename(f.path)), 'moves')
+          await move(f.path, path.join(folderAbs, path.basename(f.path)), 'moves')
           continue
         }
         const track = byTrack.get(aligned.get(f.path) ?? '')
@@ -270,30 +363,32 @@ export async function buildPlan(o: BuildPlanOptions): Promise<ExecPlan> {
           f.tags.mbReleaseId === release.id &&
           f.tags.mbRecordingId === track.recordingId &&
           sameGenres &&
-          (!rules.art.embed || f.hasArt !== false || coverKnownMissing(release.id, rules.art.size))
+          (!rules.art.embed || f.hasArt !== false || (await coverKnownMissing(release.id, rules.art.size)))
         if (!upToDate) {
           tagValues[f.path] = v
           pa.tagChanges += Object.keys(ch).length ? 1 : 0
           ops.push({ kind: 'tags', path: f.path, albumId: a.id, changes: ch })
         }
-        move(f.path, dest, 'moves')
+        await move(f.path, dest, 'moves')
       }
       // Files that didn't map to a track ride along with the album under their current names.
       for (const f of files) {
-        if (aligned.get(f.path) || a.duplicateFiles.includes(f.path) || !folderAbs || singleFile) continue
-        move(f.path, path.join(folderAbs, path.basename(f.path)), 'moves')
+        if (aligned.get(f.path) || a.duplicateFiles.includes(f.path) || isCopy(a, f) || !folderAbs || singleFile) continue
+        await move(f.path, path.join(folderAbs, path.basename(f.path)), 'moves')
       }
       pa.destFolder = path.relative(destRoot, folderAbs)
       const coverPath = folderAbs && path.join(folderAbs, rules.art.fileName)
       // Skip when the Cover Art Archive already told us there's no image, or this album would show up in every preview.
-      if (coverPath && rules.art.saveFile && !existsSync(coverPath) && !coverKnownMissing(release.id, rules.art.size)) ops.push({ kind: 'art', to: coverPath, albumId: a.id, releaseId: release.id })
+      if (coverPath && rules.art.saveFile && !(await stat(coverPath).catch(() => null)) && !(await coverKnownMissing(release.id, rules.art.size))) ops.push({ kind: 'art', to: coverPath, albumId: a.id, releaseId: release.id })
       if (rules.leftovers !== 'leave' && folderAbs) {
-        for (const l of leftoversFor(srcRoot, files)) {
+        for (const l of await leftoversFor(srcRoot, files)) {
           // Anything already in the album's final folder (including our own cover.jpg) stays put.
           if (path.resolve(l.dir) === path.resolve(folderAbs)) continue
+          // A folder several albums share: its extras wait until every one of them is organized (in this run or before).
+          if (l.shared && !l.owners.every(organized)) continue
           const isImage = IMAGE_EXT.has(ext(l.path))
           const withAlbum = rules.leftovers === 'move-with-album' && !l.shared && !(isImage && rules.art.saveFile)
-          move(l.path, withAlbum ? path.join(folderAbs, path.relative(l.dir, l.path)) : toLeftovers(l.path), 'leftovers')
+          await move(l.path, withAlbum ? path.join(folderAbs, path.relative(l.dir, l.path)) : toLeftovers(l.path), 'leftovers')
         }
       }
     } else if (a.status === 'singles') {
@@ -301,10 +396,15 @@ export async function buildPlan(o: BuildPlanOptions): Promise<ExecPlan> {
         const s = a.singles[f.path]
         if (!s) continue
         const rel = renderTemplate(rules.singlesTemplate, { artist: s.artist, albumartist: s.artist, title: s.title, year: s.year ?? '' })
-        tagValues[f.path] = { title: s.title, artist: s.artist, mbTrackId: s.recordingId, mbArtistId: s.artistId ?? undefined }
-        ops.push({ kind: 'tags', path: f.path, albumId: a.id, changes: changes(f, tagValues[f.path]) })
-        pa.tagChanges++
-        move(f.path, path.join(destRoot, `${rel}.${f.format}`), 'moves')
+        const v: TagValues = { title: s.title, artist: s.artist, mbTrackId: s.recordingId, mbArtistId: s.artistId ?? undefined }
+        const ch = changes(f, v)
+        // Same up-to-date check as albums, or every organized single is rewritten on every run.
+        if (Object.keys(ch).length || f.tags.mbRecordingId !== s.recordingId) {
+          tagValues[f.path] = v
+          ops.push({ kind: 'tags', path: f.path, albumId: a.id, changes: ch })
+          pa.tagChanges += Object.keys(ch).length ? 1 : 0
+        }
+        await move(f.path, path.join(destRoot, `${rel}.${f.format}`), 'moves')
       }
       pa.destFolder = path.dirname(renderTemplate(rules.singlesTemplate, { artist: a.artist, albumartist: a.artist, title: 'x' }))
     } else continue
