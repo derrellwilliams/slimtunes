@@ -1,13 +1,10 @@
 # slimtunes
-
-<img width="1486" height="1045" alt="Screenshot 2026-11-27 at 3 39 47 PM" src="https://github.com/user-attachments/assets/0c0bf9d0-18be-486d-bf37-1d67d4bbdaee" />
-<img width="1486" height="1045" alt="Screenshot 2026-11-27 at 3 39 52 PM" src="https://github.com/user-attachments/assets/37588e1d-723a-440a-bd87-4eb8b01d44e7" />
-
-
-
 Clean up your music library, match it to [MusicBrainz](https://musicbrainz.org), and organize it into one folder per artist and album, with album art for everything.
 
 It's a small, focused alternative to Lidarr and Picard. It does one job: **clean up → match → organize**.
+
+<img width="1486" height="1045" alt="Screenshot 2026-11-27 at 3 39 47 PM" src="https://github.com/user-attachments/assets/0c0bf9d0-18be-486d-bf37-1d67d4bbdaee" />
+<img width="1486" height="1045" alt="Screenshot 2026-11-27 at 3 39 52 PM" src="https://github.com/user-attachments/assets/37588e1d-723a-440a-bd87-4eb8b01d44e7" />
 
 ## What it does
 
