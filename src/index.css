@@ -136,11 +136,12 @@
 }
 
 /*
- * Type system: one grotesque (Strichpunkt Sans), one mono (Geist Mono, for paths and file names only).
- * Hierarchy comes from width and weight, not from many sizes: wide + heavy for structure (titles,
- * figures, labels), normal width for reading. Use these roles instead of ad-hoc text-* sizes.
+ * Type system: one grotesque (Strichpunkt Sans) for everything, a blackletter (UnifrakturCook) for the
+ * wordmark only, and one mono (Geist Mono, for paths and file names only).
+ * Within the grotesque, hierarchy comes from width and weight, not from many sizes: wide + heavy for
+ * structure (figures, labels), normal width for reading. Use these roles instead of ad-hoc text-* sizes.
  *
- *   type-display   page titles             40 / 800 / wide
+ *   type-display   page titles             40 / 900 / wide
  *   type-figure    big numbers             44 / 700 / semi-wide, tabular
  *   type-title     card + dialog titles    18 / 700 / slightly wide
  *   type-heading   list item titles        14 / 600
@@ -148,15 +149,16 @@
  *   type-caption   secondary detail        12 / 400, muted
  *   type-label     eyebrows, column heads  11 / 700 / wide, uppercase, tracked
  *   type-path      paths and file names    12 mono
- *   type-logo      the wordmark only       UnifrakturCook, lowercase
+ *   type-logo      the wordmark            full container width / blackletter, lowercase, quiet
  */
 @utility type-display {
+  /* The heaviest weight at a wide cut: loud, flat and structural. Sentence case, as written. */
   font-size: 2.5rem;
-  line-height: 1;
-  font-weight: 800;
+  line-height: 1.05;
+  font-weight: 900;
   font-stretch: 150%;
   letter-spacing: -0.03em;
-  /* Box = cap height to baseline, so the title sits exactly on the grid (and the logo can share its baseline). */
+  /* Box = cap height to baseline, so the title sits exactly on the grid. */
   text-box: trim-both cap alphabetic;
 }
 @utility type-figure {
@@ -205,24 +207,17 @@
   letter-spacing: 0;
 }
 
-/* The one deliberate break from the grotesque: a blackletter wordmark. Nowhere else. */
+/* Wordmark: blackletter, the one break from the grotesque. Sits quietly at the foot of the sidebar. Nowhere else. */
 @utility type-logo {
   font-family: 'UnifrakturCook', serif;
-  font-size: 2.5rem; /* same size as page titles */
-  line-height: 1;
+  /* Fills its container's width exactly: "slimtunes" is 3.64em wide in this face (measured from the
+     font's advance widths), so 1 / 3.64 ≈ 27.5% of the inline size. Needs an @container parent.
+     No text-box trim: this font's cap-height/x-height metrics are wrong (cap = 0.24em), so trimming cuts into the letters. */
+  font-size: 27.5cqi;
+  line-height: 0.85;
   font-weight: 700;
   letter-spacing: 0;
   text-transform: lowercase;
-  text-box: trim-both cap alphabetic;
-}
-/* A box exactly as tall as a page title's caps. Bottom-align the logo in it and the two share a baseline. */
-@utility title-cap-box {
-  font-size: 2.5rem;
-  font-weight: 800;
-  font-stretch: 150%;
-  height: 1cap;
-  display: flex;
-  align-items: flex-end;
 }
 
 /* Focus ring for hand-rolled buttons, matching the shadcn controls. */

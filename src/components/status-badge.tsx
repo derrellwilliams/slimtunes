@@ -16,13 +16,13 @@ const LABEL: Record<AlbumStatus, string> = {
 
 const TONE: Record<AlbumStatus, string> = {
   pending: 'bg-muted text-muted-foreground',
-  matched: 'bg-success/10 text-success ring-success/20',
-  accepted: 'bg-success/10 text-success ring-success/20',
-  applied: 'bg-info/10 text-info ring-info/20',
-  review: 'bg-warning/10 text-warning ring-warning/20',
-  unmatched: 'bg-destructive/10 text-destructive ring-destructive/20',
-  singles: 'bg-special/10 text-special ring-special/20',
-  duplicate: 'bg-duplicate/10 text-duplicate ring-duplicate/20',
+  matched: 'bg-success text-background',
+  accepted: 'bg-success text-background',
+  applied: 'bg-info text-background',
+  review: 'bg-warning text-background',
+  unmatched: 'bg-destructive text-background',
+  singles: 'bg-special text-background',
+  duplicate: 'bg-duplicate text-background',
   leave: 'bg-muted text-muted-foreground',
   skipped: 'bg-muted text-muted-foreground',
 }
@@ -31,7 +31,7 @@ export const statusLabel = (s: AlbumStatus) => LABEL[s]
 
 export function StatusBadge({ status, className }: { status: AlbumStatus; className?: string }) {
   return (
-    <span className={cn('inline-flex h-5 items-center rounded-full px-2 text-[0.625rem] leading-none font-bold tracking-[0.08em] uppercase [font-stretch:115%] ring-1 ring-transparent ring-inset', TONE[status], className)}>
+    <span className={cn('inline-flex h-5 items-center rounded-full px-2 text-[0.625rem] leading-none font-bold tracking-[0.08em] uppercase [font-stretch:115%]', TONE[status], className)}>
       {LABEL[status]}
     </span>
   )

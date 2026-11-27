@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, Loader2, X, XCircle } from 'lucide-react'
+import { ArrowRight, Check, Loader2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Job } from '../../shared/types'
 import { Button } from '@/components/ui/button'
@@ -73,22 +73,22 @@ export function ActivityDock() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center px-4 md:left-60"
+      className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center px-4 md:left-[16.5rem]"
     >
       <div className="pointer-events-auto w-full max-w-lg animate-in fade-in slide-in-from-bottom-4 overflow-hidden rounded-2xl border bg-popover/95 shadow-2xl shadow-black/40 backdrop-blur duration-300">
         <div className="flex items-center gap-3 px-4 py-3">
           <div
             className={cn(
               'flex size-9 shrink-0 items-center justify-center rounded-full',
-              running ? 'bg-muted' : job.status === 'done' ? 'bg-success/15' : 'bg-destructive/15',
+              running ? 'bg-muted' : job.status === 'done' ? 'bg-success text-background' : 'bg-destructive text-background',
             )}
           >
             {running ? (
               <Loader2 className="size-4 animate-spin" />
             ) : job.status === 'done' ? (
-              <CheckCircle2 className="size-4 text-success" />
+              <Check className="size-4" strokeWidth={2.5} />
             ) : (
-              <XCircle className="size-4 text-destructive" />
+              <X className="size-4" strokeWidth={2.5} />
             )}
           </div>
           <div className="min-w-0 flex-1">

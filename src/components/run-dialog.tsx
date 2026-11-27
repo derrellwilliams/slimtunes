@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, FileAudio, Image, Loader2, RotateCcw, Tags } from 'lucide-react'
+import { AlertTriangle, Check, FileAudio, Image, Loader2, RotateCcw, Tags } from 'lucide-react'
 import type { ComponentType } from 'react'
 import type { Run } from '../../shared/types'
 import { Button } from '@/components/ui/button'
@@ -126,8 +126,8 @@ export function RunDialog() {
         {phase === 'done' && (
           <>
             <DialogHeader>
-              <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-success/15">
-                <CheckCircle2 className="size-5 text-success" />
+              <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-success text-background">
+                <Check className="size-5" strokeWidth={2.5} />
               </div>
               <DialogTitle>{r.kind === 'apply' ? 'Your library is organized' : 'Everything is back where it was'}</DialogTitle>
               <DialogDescription>
@@ -152,8 +152,8 @@ export function RunDialog() {
         {phase === 'error' && (
           <>
             <DialogHeader>
-              <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-destructive/15">
-                <AlertTriangle className="size-5 text-destructive" />
+              <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-destructive text-background">
+                <AlertTriangle className="size-5" strokeWidth={2.25} />
               </div>
               <DialogTitle>{r.kind === 'apply' ? 'Organizing stopped' : 'Undo stopped'}</DialogTitle>
               <DialogDescription>{run.error}</DialogDescription>

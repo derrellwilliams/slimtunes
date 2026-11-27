@@ -140,15 +140,15 @@ function StageCell({ stage: st, index, go }: { stage: Stage; index: number; go: 
         </span>
         <span
           className={cn(
-            'flex size-5 items-center justify-center rounded-full border',
-            st.phase === 'done' && 'border-success/40 bg-success/15 text-success',
-            st.phase === 'active' && 'border-foreground/30 bg-foreground/10',
-            st.phase === 'attention' && 'border-warning/50 bg-warning/15 text-warning',
-            st.phase === 'next' && 'border-foreground/40 text-foreground',
-            st.phase === 'todo' && 'text-muted-foreground',
+            'flex size-5 items-center justify-center rounded-full',
+            st.phase === 'done' && 'bg-success text-background',
+            st.phase === 'active' && 'bg-muted text-foreground',
+            st.phase === 'attention' && 'bg-warning text-background',
+            st.phase === 'next' && 'bg-foreground text-background',
+            st.phase === 'todo' && 'bg-muted text-muted-foreground',
           )}
         >
-          {st.phase === 'done' ? <Check className="size-3" /> : st.phase === 'active' ? <Loader2 className="size-3 animate-spin" /> : <Icon className="size-3" />}
+          {st.phase === 'done' ? <Check className="size-3" strokeWidth={3} /> : st.phase === 'active' ? <Loader2 className="size-3 animate-spin" /> : <Icon className="size-3" />}
         </span>
       </div>
       <div className={cn('type-figure', st.phase === 'attention' && 'text-warning', st.phase === 'todo' && 'text-muted-foreground/40')}>

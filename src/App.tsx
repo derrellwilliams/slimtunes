@@ -1,4 +1,4 @@
-import { FolderOpen, FolderTree, History, LayoutGrid, ListChecks, Loader2, Settings2, SlidersHorizontal } from 'lucide-react'
+import { FolderTree, History, LayoutGrid, ListChecks, Loader2, Settings2, SlidersHorizontal } from 'lucide-react'
 import { type ComponentType, useState } from 'react'
 import { ActivityDock } from '@/components/activity-dock'
 import { RunDialog } from '@/components/run-dialog'
@@ -38,16 +38,13 @@ function Sidebar() {
   const byStatus = state?.stats.byStatus ?? {}
   const needs = needsReview(byStatus)
   const counts: Partial<Record<Route, Count>> = {
-    review: { n: needs, label: 'to review', tone: 'bg-warning/15 text-warning' },
-    organize: { n: readyToOrganize(byStatus), label: 'ready to organize', tone: needs ? 'bg-muted text-muted-foreground' : 'bg-success/15 text-success' },
+    review: { n: needs, label: 'to review', tone: 'bg-warning text-background' },
+    organize: { n: readyToOrganize(byStatus), label: 'ready to organize', tone: needs ? 'bg-muted text-muted-foreground' : 'bg-success text-background' },
   }
   return (
-    // pt-10 matches the page's top padding, so the wordmark and the page title start on the same line.
-    <aside className="sticky top-0 flex h-svh w-60 shrink-0 flex-col border-r bg-sidebar/40 px-3 pt-10 pb-5">
-      {/* Wordmark: blackletter, the one break from the grotesque, sharing the page title's baseline. */}
-      <div className="title-cap-box mb-12 px-2.5">
-        <span className="type-logo">slimtunes</span>
-      </div>
+    // A floating card inset 12px from the window, same radius as the other cards, no border.
+    // Its 12px inset + pt-7 (28px) = 40px, the page's top padding, so the nav starts on the same line as the page title.
+    <aside className="sticky top-3 m-3 flex h-[calc(100svh-1.5rem)] w-60 shrink-0 flex-col rounded-xl bg-sidebar px-3 pt-7 pb-5">
       <nav className="flex flex-col gap-0.5" aria-label="Main">
         <div className="type-label px-2.5 pb-2 text-muted-foreground/70">Workflow</div>
         {WORK.map((item) => (
@@ -58,19 +55,9 @@ function Sidebar() {
           <NavButton key={item.route} item={item} />
         ))}
       </nav>
-      <div className="mt-auto space-y-2 px-2.5 text-muted-foreground">
-        {state?.libraryRoot ? (
-          <>
-            <div className="type-label flex items-center gap-1.5 text-muted-foreground/70">
-              <FolderOpen className="size-3" /> Library
-            </div>
-            <div className="type-path truncate" title={state.libraryRoot}>
-              {state.libraryRoot.replace(/^\/Users\/[^/]+/, '~')}
-            </div>
-          </>
-        ) : (
-          <span className="type-caption">No library selected</span>
-        )}
+      {/* Wordmark: a quiet blackletter sign-off filling the foot of the sidebar (≈ #252525 on the card). */}
+      <div className="@container mt-auto px-2.5">
+        <span className="type-logo block text-muted-foreground/10">slimtunes</span>
       </div>
     </aside>
   )
