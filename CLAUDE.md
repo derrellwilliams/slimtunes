@@ -78,7 +78,6 @@ This Mac also runs a copy as the LaunchAgent from this repo, for testing (the re
 
 ## Known gaps / next up
 
-- Design pass (reference: polar.sh) is the next planned work.
 - AcoustID fingerprinting has not been exercised on real data.
 - Undo restores paths, audio and tag values exactly, and removes tag blocks the write added. Files that already had tags can still differ inside the tag block itself, because taglib re-encodes it.
 - Node version and macOS version on the mini aren't recorded yet.
