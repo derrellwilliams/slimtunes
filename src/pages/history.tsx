@@ -24,7 +24,7 @@ export function HistoryPage() {
 
   return (
     <>
-      <PageHeader title="History" description="Every time SlimTunes changed files. Undo puts files, names, tags and folders back exactly as they were." />
+      <PageHeader title="History" />
       {!runs?.length ? (
         <div className="rounded-xl border border-dashed py-16 text-center text-sm text-muted-foreground">No changes yet.</div>
       ) : (

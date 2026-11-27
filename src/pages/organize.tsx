@@ -74,7 +74,6 @@ export function OrganizePage() {
     <>
       <PageHeader
         title="Organize"
-        description="Exactly what will happen to your files. Nothing moves until you press Organize, and every run can be undone."
         actions={
           <Button variant="ghost" size="icon" aria-label="Rebuild preview" disabled={isRunning(job)} onClick={() => void build()}>
             <RefreshCw className={cn(building && 'animate-spin')} />

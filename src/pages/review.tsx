@@ -6,6 +6,8 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   FolderTree,
   Layers,
@@ -14,11 +16,21 @@ import {
   PartyPopper,
   Search,
   SkipForward,
-  X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { type AlbumDetail, type AlbumSummary, type Alignment, type Candidate, type Comparison, LIKELY_MATCH, type Release, type ReleaseSummary } from '../../shared/types'
+import {
+  type AlbumDetail,
+  type AlbumSummary,
+  type Alignment,
+  type Candidate,
+  type Comparison,
+  type IssueKind,
+  LIKELY_MATCH,
+  type Release,
+  type ReleaseSummary,
+  type TrackFile,
+} from '../../shared/types'
 import { AlbumCover } from '@/components/album-cover'
 import { PageHeader } from '@/components/page-header'
 import { ConfidenceMeter, StatusBadge } from '@/components/status-badge'
@@ -90,68 +102,56 @@ export function ReviewPage() {
     <>
       <PageHeader
         title="Review"
-        description="Albums SlimTunes wasn’t sure about. Most take one keypress."
         actions={
-          likely > 1 && (
-            <Button variant="outline" onClick={() => void bulk()}>
-              <CheckCheck /> Confirm {likely} matches above {Math.round(LIKELY_MATCH * 100)}%
-            </Button>
-          )
+          <>
+            {likely > 1 && (
+              <Button variant="outline" onClick={() => void bulk()}>
+                <CheckCheck /> Confirm {likely} matches above {Math.round(LIKELY_MATCH * 100)}%
+              </Button>
+            )}
+            {id && <QueuePager queue={queue} id={id} index={index} matching={matching} select={select} />}
+          </>
         }
       />
-      {!albums ? null : !id ? (
-        <EmptyQueue matching={matching} ready={ready} go={go} />
-      ) : (
-        <div className="grid items-start gap-6 lg:grid-cols-[17rem_minmax(0,1fr)]">
-          <aside className="overflow-hidden rounded-xl border bg-card/40 lg:sticky lg:top-6">
-            <div className="type-label flex items-center justify-between border-b px-4 py-3 text-muted-foreground">
-              <span className="tabular-nums">{index >= 0 ? `${index + 1} of ${queue.length}` : `${queue.length} to review`}</span>
-              <span className="hidden items-center gap-1 lg:flex">
-                <Kbd>J</Kbd>
-                <Kbd>K</Kbd>
-              </span>
-            </div>
-            <ul className="max-h-64 overflow-y-auto lg:max-h-[calc(100svh-12rem)]">
-              {queue.map((a) => (
-                <QueueItem key={a.id} a={a} active={a.id === id} onClick={() => select(a.id)} />
-              ))}
-              {matching && (
-                <li className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
-                  <Loader2 className="size-3.5 animate-spin" /> More arriving as matching runs…
-                </li>
-              )}
-            </ul>
-          </aside>
-          <AlbumReview key={id} id={id} onDone={next} inQueue={index >= 0} />
-        </div>
-      )}
+      {!albums ? null : !id ? <EmptyQueue matching={matching} ready={ready} go={go} /> : <AlbumReview key={id} id={id} onDone={next} inQueue={index >= 0} />}
     </>
   )
 }
 
-function QueueItem({ a, active, onClick }: { a: AlbumSummary; active: boolean; onClick: () => void }) {
-  const ref = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (active) ref.current?.scrollIntoView({ block: 'nearest' })
-  }, [active])
+/** ‹ 1 of 6 › in the page header. The middle opens the whole queue; J / K also step through it. */
+function QueuePager(p: { queue: AlbumSummary[]; id: string; index: number; matching: boolean; select: (id: string) => void }) {
+  const { queue, id, index, select } = p
   return (
-    <li>
-      <button
-        ref={ref}
-        onClick={onClick}
-        aria-current={active || undefined}
-        className={cn('focus-ring flex w-full items-center gap-3 border-l-2 border-transparent px-3.5 py-2 text-left hover:bg-muted/40', active && 'border-foreground bg-muted/60')}
-      >
-        <AlbumCover releaseId={a.chosen?.id ?? null} className="size-9 rounded-md" />
-        <div className="min-w-0 flex-1">
-          <div className="type-heading truncate">{a.title}</div>
-          <div className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
-            <span className="truncate">{a.artist}</span>
-          </div>
-        </div>
-        {a.status === 'unmatched' ? <span className="text-xs text-destructive">No match</span> : <ConfidenceMeter value={a.confidence} compact />}
-      </button>
-    </li>
+    <div className="flex items-center gap-1">
+      <Button variant="outline" size="icon" aria-label="Previous album" title="Previous (K)" disabled={index <= 0} onClick={() => select(queue[index - 1].id)}>
+        <ChevronLeft />
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="outline" className="tabular-nums" />}>
+          {index >= 0 ? `${index + 1} of ${queue.length}` : `${queue.length} to review`} <ChevronDown />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-80">
+          {queue.map((a) => (
+            <DropdownMenuItem key={a.id} onClick={() => select(a.id)} className={cn('gap-3 py-1.5', a.id === id && 'bg-muted')}>
+              <AlbumCover releaseId={a.chosen?.id ?? null} className="size-8 shrink-0 rounded" />
+              <span className="min-w-0 flex-1">
+                <span className="type-heading block truncate">{a.title}</span>
+                <span className="type-caption block truncate">{a.artist}</span>
+              </span>
+              {a.status === 'unmatched' ? <span className="text-xs text-destructive">No match</span> : <ConfidenceMeter value={a.confidence} compact />}
+            </DropdownMenuItem>
+          ))}
+          {p.matching && (
+            <div className="flex items-center gap-2 px-2 py-2 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin" /> More arriving as matching runs…
+            </div>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Button variant="outline" size="icon" aria-label="Next album" title="Next (J)" disabled={index >= queue.length - 1} onClick={() => select(queue[index + 1].id)}>
+        <ChevronRight />
+      </Button>
+    </div>
   )
 }
 
@@ -270,26 +270,94 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
 
   const fingerprinting = isRunning(job, 'fingerprint')
   const others = album.candidates.filter((c) => c.release.id !== selId)
-  const issues = album.issues
+  // The tracklist already shows partial, extra, timing and confidence; the duplicate row shows the other copy.
+  const issues = album.issues.filter((i) => !IN_TRACKLIST.has(i.kind) && !(i.kind === 'duplicate-album' && album.duplicateOf.length))
   const untagged = issues.some((i) => i.kind === 'untagged' || i.kind === 'no-candidates')
+  const release = view?.release ?? null
+  const formats = [...new Set(album.files.map((f) => f.format.toUpperCase()))].join(' + ')
 
   return (
-    <div className="min-w-0 space-y-4">
-      <div className="rounded-xl border bg-card/40">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b px-5 py-4">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="type-title truncate text-[1.375rem]">{album.title}</h2>
+    <div className="min-w-0 space-y-6">
+      <div className="overflow-hidden rounded-xl border bg-card/40">
+        <div className="flex flex-col gap-6 p-6 sm:flex-row">
+          <AlbumCover releaseId={selId} size={500} className="size-36 shrink-0 rounded-lg" />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex items-center gap-3">
               <StatusBadge status={album.status} />
+              {view && <ConfidenceMeter value={view.confidence} />}
             </div>
-            <p className="mt-1 truncate text-sm text-muted-foreground">
-              {album.artist} · {album.fileCount} files · <span className="type-path">{album.folder}</span>
-            </p>
+            <h2 className="type-title mt-3 truncate text-[1.5rem]">
+              {release ? (
+                <a href={`https://musicbrainz.org/release/${release.id}`} target="_blank" rel="noreferrer noopener" className="hover:underline">
+                  {release.title}
+                </a>
+              ) : (
+                album.title
+              )}
+            </h2>
+            <div className="mt-1 truncate">{release?.artist ?? album.artist}</div>
+            {release && <div className="type-caption mt-1 truncate">{releaseMeta(release)}</div>}
+            <div className="type-caption mt-1 truncate">
+              {plural(album.fileCount, `${formats} file`)} in <span className="type-path">{album.folder}</span>
+            </div>
+
+            <div className="mt-auto flex flex-wrap items-center gap-2 pt-5">
+              <Button disabled={!view || busy} onClick={() => void accept()}>
+                <Check /> Use this release <Kbd>↵</Kbd>
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<Button variant="outline" disabled={busy} />}>
+                  Not right? <ChevronDown />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-72">
+                  <DropdownMenuItem onClick={() => setSearch(true)}>
+                    <Search /> Search MusicBrainz
+                    <span className="ml-auto">
+                      <Kbd>/</Kbd>
+                    </span>
+                  </DropdownMenuItem>
+                  {release?.releaseGroupId && (
+                    <DropdownMenuItem onClick={() => setEditions(true)}>
+                      <Layers /> Pick another edition
+                    </DropdownMenuItem>
+                  )}
+                  {canFingerprint ? (
+                    <DropdownMenuItem disabled={fingerprinting} onClick={() => void fingerprint()}>
+                      <AudioWaveform /> Identify by sound{' '}
+                      <span className="ml-auto">
+                        <Kbd>F</Kbd>
+                      </span>
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem onClick={() => go('settings')}>
+                      <AudioWaveform /> Set up identify-by-sound…
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => void action('singles')}>Treat as individual songs</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => void action('leave')}>Leave these files as they are</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => void action('duplicate')}>Move to _duplicates</DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => void action('reset', false)}>Start over (rematch)</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {fingerprinting && (
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Loader2 className="size-3.5 animate-spin" /> Listening…
+                </span>
+              )}
+              <div className="flex-1" />
+              {inQueue && (
+                <Button variant="ghost" disabled={busy} onClick={() => void action('skip')}>
+                  Skip for now <Kbd>S</Kbd> <SkipForward />
+                </Button>
+              )}
+            </div>
           </div>
         </div>
 
         {issues.length > 0 && (
-          <div className="space-y-1.5 border-b bg-warning/5 px-5 py-3">
+          <div className="space-y-1.5 border-t bg-warning/5 px-6 py-3">
             {issues.map((i) => (
               <div key={i.kind + i.message} className="flex items-start gap-2 text-sm">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
@@ -314,7 +382,7 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
         )}
 
         {album.duplicateOf.length > 0 && (
-          <div className="flex items-center gap-3 border-b px-5 py-3 text-sm">
+          <div className="flex items-center gap-3 border-t px-6 py-3 text-sm">
             <Copy className="size-4 text-duplicate" />
             <span className="flex-1">
               Also in your library:{' '}
@@ -330,24 +398,23 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
           </div>
         )}
 
-        <div className="grid divide-y lg:grid-cols-2 lg:divide-x lg:divide-y-0">
-          <YourFiles album={album} alignment={view?.alignment ?? null} release={view?.release ?? null} />
-          <div className="p-5">
-            <div className="type-label mb-4 text-muted-foreground">MusicBrainz</div>
-            {!selId ? (
+        <div className="border-t p-6">
+          {!selId ? (
+            <>
               <NoCandidates canFingerprint={canFingerprint} fingerprinting={fingerprinting} onSearch={() => setSearch(true)} onFingerprint={() => void fingerprint()} onSetup={() => go('settings')} />
-            ) : !view ? (
-              <div className="flex h-48 items-center justify-center text-sm text-muted-foreground">
-                <Loader2 className="mr-2 size-4 animate-spin" /> Loading tracklist…
-              </div>
-            ) : (
-              <ReleaseView release={view.release} alignment={view.alignment} confidence={view.confidence} />
-            )}
-          </div>
+              <FileList title="Your files" files={album.files} />
+            </>
+          ) : !view ? (
+            <div className="flex h-48 items-center justify-center text-sm text-muted-foreground">
+              <Loader2 className="mr-2 size-4 animate-spin" /> Loading tracklist…
+            </div>
+          ) : (
+            <Tracklist album={album} release={view.release} alignment={view.alignment} />
+          )}
         </div>
 
         {view?.destFolder && (
-          <div className="flex items-center gap-2 border-t bg-muted/20 px-5 py-2.5 text-sm">
+          <div className="flex items-center gap-2 border-t bg-muted/20 px-6 py-2.5 text-sm">
             <FolderTree className="size-4 shrink-0 text-muted-foreground" />
             <span className="text-muted-foreground">Files go to</span>
             <span className="truncate type-path" title={view.destFolder}>
@@ -355,63 +422,11 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
             </span>
           </div>
         )}
-
-        <div className="flex flex-wrap items-center gap-2 border-t px-5 py-3">
-          <Button disabled={!view || busy} onClick={() => void accept()}>
-            <Check /> Use this release <Kbd>↵</Kbd>
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="outline" disabled={busy} />}>
-              Not right? <ChevronDown />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-72">
-              <DropdownMenuItem onClick={() => setSearch(true)}>
-                <Search /> Search MusicBrainz
-                <span className="ml-auto">
-                  <Kbd>/</Kbd>
-                </span>
-              </DropdownMenuItem>
-              {view?.release.releaseGroupId && (
-                <DropdownMenuItem onClick={() => setEditions(true)}>
-                  <Layers /> Pick another edition
-                </DropdownMenuItem>
-              )}
-              {canFingerprint ? (
-                <DropdownMenuItem disabled={fingerprinting} onClick={() => void fingerprint()}>
-                  <AudioWaveform /> Identify by sound <span className="ml-auto">
-                    <Kbd>F</Kbd>
-                  </span>
-                </DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem onClick={() => go('settings')}>
-                  <AudioWaveform /> Set up identify-by-sound…
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => void action('singles')}>Treat as individual songs</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void action('leave')}>Leave these files as they are</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void action('duplicate')}>Move to _duplicates</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => void action('reset', false)}>Start over (rematch)</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {fingerprinting && (
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" /> Listening…
-            </span>
-          )}
-          <div className="flex-1" />
-          {inQueue && (
-            <Button variant="ghost" disabled={busy} onClick={() => void action('skip')}>
-              Skip for now <Kbd>S</Kbd> <SkipForward />
-            </Button>
-          )}
-        </div>
       </div>
 
       {others.length > 0 && (
         <div className="rounded-xl border bg-card/40">
-          <div className="type-label border-b px-5 py-3.5 text-muted-foreground">Other possible matches</div>
+          <div className="type-label border-b px-6 py-3.5 text-muted-foreground">Other possible matches</div>
           <div className="divide-y">
             {others.map((c) => (
               <CandidateRow key={c.release.id} c={c} onClick={() => setSelected(c.release.id)} />
@@ -432,73 +447,79 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
         }
         onLink={(link) => act(() => api(`/albums/${id}/choose`, { body: { releaseId: link } }))}
       />
-      {view?.release.releaseGroupId && (
-        <EditionsDialog open={editions} onOpenChange={setEditions} albumId={id} currentId={view.release.id} onPick={(rid) => setSelected(rid)} />
-      )}
+      {release?.releaseGroupId && <EditionsDialog open={editions} onOpenChange={setEditions} albumId={id} currentId={release.id} onPick={(rid) => setSelected(rid)} />}
     </div>
   )
 }
 
-function YourFiles({ album, alignment, release }: { album: AlbumDetail; alignment: Alignment[] | null; release: Release | null }) {
-  const byPath = new Map(alignment?.map((a) => [a.filePath, a]))
-  const tracks = new Map(release?.tracks.map((t) => [t.id, t]))
+/** Issues the merged tracklist already makes visible, so they aren't repeated as warnings. */
+const IN_TRACKLIST = new Set<IssueKind>(['partial', 'extra', 'duration', 'low-confidence'])
+const DRIFT = 7 // seconds; matches the matcher's "duration" issue
+
+/** One list: every track on the release, with your matching file folded into its row. */
+function Tracklist({ album, release, alignment }: { album: AlbumDetail; release: Release; alignment: Alignment[] }) {
+  const files = new Map(album.files.map((f) => [f.path, f]))
+  const byTrack = new Map(alignment.filter((a) => a.trackId).map((a) => [a.trackId!, a]))
+  const matchedFiles = new Set(alignment.filter((a) => a.trackId).map((a) => a.filePath))
   const dupes = new Set(album.duplicateFiles)
+  const loose = album.files.filter((f) => !dupes.has(f.path) && !matchedFiles.has(f.path))
+  const dupeFiles = album.files.filter((f) => dupes.has(f.path))
+  const multiDisc = new Set(release.tracks.map((t) => t.disc)).size > 1
+  const drift = [...byTrack.values()].filter((a) => a.durationDiff != null && Math.abs(a.durationDiff) > DRIFT).length
+
   return (
-    <div className="p-5">
-      <div className="type-label mb-4 text-muted-foreground">Your files</div>
-      <ul className="space-y-0.5 text-sm">
-        {album.files.map((f) => {
-          const a = byPath.get(f.path)
-          const t = a?.trackId ? tracks.get(a.trackId) : null
-          const isDupe = dupes.has(f.path)
+    <div>
+      <div className="mb-2 flex items-baseline justify-between gap-4">
+        <h3 className="type-label text-muted-foreground">Tracklist</h3>
+        <span className="type-caption tabular-nums">
+          You have {byTrack.size} of {release.tracks.length}
+          {drift > 0 && ` · ${plural(drift, 'length differs', 'lengths differ')}`}
+        </span>
+      </div>
+      <ul className="text-sm">
+        {release.tracks.map((t) => {
+          const a = byTrack.get(t.id)
+          const f = a ? files.get(a.filePath) : undefined
+          const off = a?.durationDiff != null && Math.abs(a.durationDiff) > DRIFT
+          const renamed = f?.tags.title && a && a.titleScore < 0.8 ? f.tags.title : null
           return (
-            <li key={f.path} className={cn('flex items-center gap-2 rounded-md px-2 py-1', !t && alignment && !isDupe && 'bg-destructive/5')}>
-              <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{f.tags.track ?? ''}</span>
-              <span className="min-w-0 flex-1 truncate">{f.tags.title || <span className="text-muted-foreground italic">{f.rel.split('/').pop()}</span>}</span>
-              {isDupe && <span className="text-xs text-duplicate">duplicate</span>}
-              <span className="type-label text-[0.625rem] text-muted-foreground">{f.format}</span>
-              <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">{fmt(f.duration)}</span>
-              {alignment && !isDupe && (t ? <Check aria-label="Matched" className="size-3.5 text-success" /> : <X aria-label="Not matched" className="size-3.5 text-destructive" />)}
+            <li key={t.id} className="flex items-center gap-3 border-b border-border/50 py-2 last:border-0">
+              <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                {multiDisc ? `${t.disc}-` : ''}
+                {t.position}
+              </span>
+              <span className={cn('min-w-0 flex-1', !a && 'text-muted-foreground')}>
+                <span className="block truncate">{t.title}</span>
+                {renamed && <span className="type-caption block truncate">Your file: {renamed}</span>}
+              </span>
+              {off && <span className="text-xs tabular-nums text-warning">yours {fmt(f?.duration)}</span>}
+              <span className={cn('w-10 text-right text-xs tabular-nums', off ? 'text-warning' : 'text-muted-foreground')}>{fmt(t.length)}</span>
+              <span className="flex w-14 justify-end">
+                {a ? <Check aria-label="You have this track" className="size-4 text-success" /> : <span className="type-caption">missing</span>}
+              </span>
             </li>
           )
         })}
       </ul>
+      {loose.length > 0 && <FileList title="Your files not on this release" files={loose} />}
+      {dupeFiles.length > 0 && <FileList title="Lower-quality duplicates" files={dupeFiles} />}
     </div>
   )
 }
 
-function ReleaseView({ release, alignment, confidence }: { release: Release; alignment: Alignment[]; confidence: number }) {
-  const matched = new Map(alignment.filter((a) => a.trackId).map((a) => [a.trackId!, a]))
-  const discs = [...new Set(release.tracks.map((t) => t.disc))]
+function FileList({ title, files }: { title: string; files: TrackFile[] }) {
   return (
-    <div>
-      <div className="mb-4 flex gap-4">
-        <AlbumCover releaseId={release.id} size={500} className="size-24" />
-        <div className="min-w-0 flex-1 space-y-1">
-          <a href={`https://musicbrainz.org/release/${release.id}`} target="_blank" rel="noreferrer noopener" className="type-title block truncate hover:underline">
-            {release.title}
-          </a>
-          <div className="truncate text-sm">{release.artist}</div>
-          <div className="text-xs text-muted-foreground">{releaseMeta(release)}</div>
-          <ConfidenceMeter value={confidence} />
-        </div>
-      </div>
-      <ul className="space-y-0.5 text-sm">
-        {release.tracks.map((t) => {
-          const a = matched.get(t.id)
-          const drift = a?.durationDiff != null && Math.abs(a.durationDiff) > 7
-          return (
-            <li key={t.id} className={cn('flex items-center gap-2 rounded-md px-2 py-1', !a && 'text-muted-foreground')}>
-              <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                {discs.length > 1 ? `${t.disc}-` : ''}
-                {t.position}
-              </span>
-              <span className="min-w-0 flex-1 truncate">{t.title}</span>
-              <span className={cn('w-10 text-right text-xs tabular-nums', drift ? 'text-warning' : 'text-muted-foreground')}>{fmt(t.length)}</span>
-              {a ? <Check aria-label="Matched" className="size-3.5 text-success" /> : <span className="w-3.5 text-center text-xs" aria-label="No file">–</span>}
-            </li>
-          )
-        })}
+    <div className="mt-6">
+      <h3 className="type-label mb-2 text-muted-foreground">{title}</h3>
+      <ul className="text-sm">
+        {files.map((f) => (
+          <li key={f.path} className="flex items-center gap-3 border-b border-border/50 py-2 last:border-0">
+            <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{f.tags.track ?? ''}</span>
+            <span className="min-w-0 flex-1 truncate">{f.tags.title || <span className="type-path">{f.rel.split('/').pop()}</span>}</span>
+            <span className="type-label text-[0.625rem] text-muted-foreground">{f.format}</span>
+            <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">{fmt(f.duration)}</span>
+          </li>
+        ))}
       </ul>
     </div>
   )

@@ -53,7 +53,6 @@ export function RulesPage() {
     <>
       <PageHeader
         title="Rules"
-        description="How your library should look. Changes save automatically and show up in Organize before anything moves."
         actions={
           <>
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">{saved ? <><Check className="size-3.5" /> Saved</> : 'Saving…'}</span>
