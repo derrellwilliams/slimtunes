@@ -1,8 +1,7 @@
-import { CheckCircle2, ExternalLink, FolderOpen, XCircle } from 'lucide-react'
+import { CheckCircle2, ExternalLink, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Field, SwitchField } from '@/components/fields'
-import { FolderPicker } from '@/components/folder-picker'
+import { Field } from '@/components/fields'
 import { PageHeader, Section } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -12,7 +11,6 @@ import { useApp } from '@/lib/app'
 export function SettingsPage() {
   const { state } = useApp()
   const [key, setKey] = useState('')
-  const [picker, setPicker] = useState(false)
   if (!state) return null
 
   const save = async (body: object, msg = 'Saved') => {
@@ -29,44 +27,8 @@ export function SettingsPage() {
       <PageHeader title="Settings" />
       <div className="max-w-3xl space-y-6">
         <Section
-          title="Inbox"
-          description="A folder where new downloads land. SlimTunes watches it, files confident matches into your library automatically, and sends the rest to Review."
-        >
-          <div className="divide-y">
-            <Field
-              label="Inbox folder"
-              hint={state.inbox.path ? <span className="font-mono text-xs">{state.inbox.path}</span> : 'Must be outside your library folder.'}
-            >
-              <Button variant="outline" onClick={() => setPicker(true)}>
-                <FolderOpen /> {state.inbox.path ? 'Change' : 'Choose'}
-              </Button>
-            </Field>
-            <SwitchField label="Watch the inbox" checked={state.inbox.enabled} onChange={(v) => void save({ inbox: { enabled: v } })} />
-            <SwitchField
-              label="Organize confident matches automatically"
-              hint="Off: everything waits for you in Review."
-              checked={state.inbox.autoApply}
-              onChange={(v) => void save({ inbox: { autoApply: v } })}
-            />
-            <Field label="Check now" hint="Normally runs 30 seconds after files stop arriving.">
-              <Button variant="outline" disabled={!state.inbox.path} onClick={() => api('/inbox/process', { body: {} }).catch((e) => toast.error(e.message))}>
-                Process inbox
-              </Button>
-            </Field>
-          </div>
-          <FolderPicker
-            open={picker}
-            onOpenChange={setPicker}
-            title="Choose an inbox folder"
-            description="New music dropped here gets matched and moved into your library."
-            initial={state.inbox.path || undefined}
-            onPick={(p) => void save({ inbox: { path: p } })}
-          />
-        </Section>
-
-        <Section
-          title="Audio fingerprinting"
-          description="Identifies songs by how they sound, for files with missing or wrong tags. Uses the free AcoustID service."
+          title="Identify by sound"
+          description="Audio fingerprinting recognises songs by how they sound, for files with missing or wrong tags. Uses the free AcoustID service. Once both are set up, Review offers it for albums it can’t match."
         >
           <div className="divide-y">
             <Field

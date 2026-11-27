@@ -194,6 +194,7 @@ export async function buildPlan(o: BuildPlanOptions): Promise<ExecPlan> {
   const planAlbums: PlanAlbum[] = []
   const tagValues: Record<string, TagValues> = {}
   const sourceDirs = new Set<string>()
+  const scheduledMoves = new Set<string>()
   const toDupes = (p: string) => path.join(destRoot, '_duplicates', path.relative(srcRoot, p))
   const toLeftovers = (p: string) => path.join(destRoot, '_leftovers', path.relative(srcRoot, p))
 
@@ -202,10 +203,11 @@ export async function buildPlan(o: BuildPlanOptions): Promise<ExecPlan> {
     if (!files.length) continue
     const pa: PlanAlbum = { albumId: a.id, title: a.title, artist: a.artist, releaseId: null, destFolder: '', moves: [], tagChanges: 0, leftovers: [], duplicates: [] }
     const move = (from: string, to: string, bucket: 'moves' | 'leftovers' | 'duplicates') => {
-      if (from === to) return
+      if (from === to || scheduledMoves.has(from)) return
       const dest = reserve.reserve(to, from)
       if (dest === from) return
       ops.push({ kind: 'move', from, to: dest, albumId: a.id })
+      scheduledMoves.add(from)
       pa[bucket].push({ from, to: dest })
       sourceDirs.add(path.dirname(from))
     }

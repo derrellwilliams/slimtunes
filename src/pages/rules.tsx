@@ -53,7 +53,7 @@ export function RulesPage() {
     <>
       <PageHeader
         title="Rules"
-        description="How your library should look. Changes save automatically and only take effect when you apply."
+        description="How your library should look. Changes save automatically and show up in Organize before anything moves."
         actions={
           <>
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">{saved ? <><Check className="size-3.5" /> Saved</> : 'Saving…'}</span>
@@ -83,7 +83,7 @@ export function RulesPage() {
                 setCustomOpen(!p)
                 if (p) set({ folderTemplate: p.folder, fileTemplate: p.file })
               }}
-              options={[...PRESETS.map((p) => ({ value: p.value as string, title: <span className="font-mono text-sm">{p.title}</span>, description: p.description })), { value: 'custom', title: 'Custom', description: 'Write your own pattern.' }]}
+              options={[...PRESETS.map((p) => ({ value: p.value as string, title: <span className="type-path text-[0.8125rem]">{p.title}</span>, description: p.description })), { value: 'custom', title: 'Custom', description: 'Write your own pattern.' }]}
             />
             {preset === 'custom' && (
               <div className="mt-4 space-y-3">
@@ -121,10 +121,10 @@ export function RulesPage() {
                 />
               </Field>
               <Field label="Compilations" hint="Albums credited to Various Artists.">
-                <Input aria-label="Compilations folder" className="w-72 font-mono text-xs" value={rules.compilationFolderTemplate} onChange={(e) => set({ compilationFolderTemplate: e.target.value })} />
+                <Input aria-label="Compilations folder" className="w-72 type-path" value={rules.compilationFolderTemplate} onChange={(e) => set({ compilationFolderTemplate: e.target.value })} />
               </Field>
               <Field label="Loose tracks" hint="Songs you chose to treat as singles.">
-                <Input aria-label="Loose tracks folder" className="w-72 font-mono text-xs" value={rules.singlesTemplate} onChange={(e) => set({ singlesTemplate: e.target.value })} />
+                <Input aria-label="Loose tracks folder" className="w-72 type-path" value={rules.singlesTemplate} onChange={(e) => set({ singlesTemplate: e.target.value })} />
               </Field>
             </div>
           </Section>
@@ -218,12 +218,12 @@ export function RulesPage() {
         <aside className="lg:sticky lg:top-6 lg:self-start">
           <div className="rounded-xl border bg-card/40">
             <div className="border-b px-5 py-4">
-              <h2 className="text-sm font-medium">Preview</h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">{state?.stats.byStatus.matched ? 'From your matched albums.' : 'An example album, until you’ve matched yours.'}</p>
+              <h2 className="type-label">Preview</h2>
+              <p className="type-caption mt-2">{state?.stats.byStatus.matched ? 'From your matched albums.' : 'An example album, until you’ve matched yours.'}</p>
             </div>
             <ul className="divide-y">
               {preview.map((p) => (
-                <li key={p.from} className="space-y-1 px-5 py-3 font-mono text-xs leading-snug">
+                <li key={p.from} className="space-y-1 px-5 py-3 type-path">
                   <div className="break-all text-muted-foreground line-through decoration-muted-foreground/40">{p.from}</div>
                   <ArrowDown className="size-3 text-muted-foreground/60" />
                   <div className="break-all text-foreground">{p.to}</div>
@@ -240,8 +240,8 @@ export function RulesPage() {
 function TemplateInput({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
     <label className="grid gap-1.5">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <Input className="font-mono text-xs" value={value} onChange={(e) => onChange(e.target.value)} />
+      <span className="type-label text-muted-foreground">{label}</span>
+      <Input className="type-path" value={value} onChange={(e) => onChange(e.target.value)} />
     </label>
   )
 }

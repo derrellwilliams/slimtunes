@@ -1,4 +1,6 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
+import { mkdir, readdir, rmdir, rm, writeFile } from 'node:fs/promises'
+import { moveFile } from './move-file.ts'
 import path from 'node:path'
 import type { Rules, Run } from '../shared/types.ts'
 import { type AlbumRow, db, getAlbum, putAlbum, tx } from './db.ts'
@@ -24,43 +26,26 @@ class Journal {
   }
 }
 
-function moveFile(from: string, to: string) {
-  const caseOnly = from.toLowerCase() === to.toLowerCase()
-  if (!caseOnly && existsSync(to)) throw new Error(`Destination already exists: ${to}`)
-  try {
-    renameSync(from, to)
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
-    // Different volume: copy, verify, then remove the original.
-    copyFileSync(from, to)
-    if (statSync(from).size !== statSync(to).size) {
-      rmSync(to, { force: true })
-      throw new Error(`Copy verification failed for ${from}`)
-    }
-    unlinkSync(from)
-  }
-}
-
-function ensureDir(dir: string, root: string, j: Journal) {
+async function ensureDir(dir: string, root: string, j: Journal) {
   if (existsSync(dir)) return
-  ensureDir(path.dirname(dir), root, j)
+  await ensureDir(path.dirname(dir), root, j)
   assertInside(root, dir)
-  mkdirSync(dir)
+  await mkdir(dir)
   j.log('mkdir', dir)
 }
 
 /** Remove `dir` and its parents (up to `stopAt`) while they contain nothing but OS junk. */
-function pruneEmpty(dir: string, stopAt: string, j: Journal) {
+async function pruneEmpty(dir: string, stopAt: string, j: Journal) {
   for (let d = dir; isInside(stopAt, d) && path.resolve(d) !== path.resolve(stopAt); d = path.dirname(d)) {
     let entries: string[]
     try {
-      entries = readdirSync(d)
+      entries = await readdir(d)
     } catch {
       return
     }
     if (entries.some((e) => !isJunk(e))) return
-    for (const e of entries) rmSync(path.join(d, e), { force: true })
-    rmdirSync(d)
+    for (const e of entries) await rm(path.join(d, e), { force: true })
+    await rmdir(d)
     j.log('rmdir', d)
   }
 }
@@ -105,8 +90,8 @@ export async function applyPlan(plan: ExecPlan, rules: Rules, source: Run['sourc
       } else if (op.kind === 'move') {
         assertInside(srcRoot, op.from)
         assertInside(destRoot, op.to)
-        ensureDir(path.dirname(op.to), destRoot, j)
-        moveFile(op.from, op.to)
+        await ensureDir(path.dirname(op.to), destRoot, j)
+        await moveFile(op.from, op.to, (copied, total) => progress(done, plan.ops.length, `Copying ${path.basename(op.to)}: ${(copied / 1e9).toFixed(1)} of ${(total / 1e9).toFixed(1)} GB`))
         j.log('move', op.from, op.to)
         moved.set(op.from, op.to)
       } else if (op.kind === 'art') {
@@ -114,11 +99,11 @@ export async function applyPlan(plan: ExecPlan, rules: Rules, source: Run['sourc
         assertInside(destRoot, op.to)
         const img = await coverFor(op.albumId)
         if (!img) continue
-        ensureDir(path.dirname(op.to), destRoot, j)
-        writeFileSync(op.to, img)
+        await ensureDir(path.dirname(op.to), destRoot, j)
+        await writeFile(op.to, img)
         j.log('create', op.to)
       } else if (op.kind === 'rmdir') {
-        pruneEmpty(op.path, isInside(srcRoot, op.path) ? srcRoot : destRoot, j)
+        await pruneEmpty(op.path, isInside(srcRoot, op.path) ? srcRoot : destRoot, j)
       }
     }
     await syncDb(plan, albumIds, moved)
@@ -206,22 +191,22 @@ export async function undoRun(runId: number, progress: (d: number, t: number, m?
           missing.push(e.b!)
           continue
         }
-        mkdirSync(path.dirname(e.a), { recursive: true })
-        moveFile(e.b!, e.a)
+        await mkdir(path.dirname(e.a), { recursive: true })
+        await moveFile(e.b!, e.a)
         restoredPaths.set(e.b!, e.a)
       } else if (e.op === 'tags') {
         if (existsSync(e.a)) await restoreTags(e.a, JSON.parse(e.b!) as TagSnapshot)
       } else if (e.op === 'create') {
-        rmSync(e.a, { force: true })
+        await rm(e.a, { force: true })
       } else if (e.op === 'mkdir') {
         try {
-          for (const f of readdirSync(e.a)) if (isJunk(f)) rmSync(path.join(e.a, f))
-          rmdirSync(e.a)
+          for (const f of await readdir(e.a)) if (isJunk(f)) await rm(path.join(e.a, f))
+          await rmdir(e.a)
         } catch {
           /* not empty — the user put something there */
         }
       } else if (e.op === 'rmdir') {
-        mkdirSync(e.a, { recursive: true })
+        await mkdir(e.a, { recursive: true })
       }
     } catch (err) {
       missing.push(`${e.a}: ${err instanceof Error ? err.message : err}`)

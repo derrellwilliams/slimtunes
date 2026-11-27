@@ -41,11 +41,11 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   return (
     <div className="flex items-center justify-between gap-6 py-3 first:pt-0 last:pb-0">
       <div className="min-w-0">
-        <div id={`${id}-label`} className="text-sm font-medium">
+        <div id={`${id}-label`} className="type-heading">
           {label}
         </div>
         {hint && (
-          <div id={`${id}-hint`} className="mt-0.5 text-sm text-muted-foreground">
+          <div id={`${id}-hint`} className="mt-1 text-[0.8125rem] leading-snug text-muted-foreground">
             {hint}
           </div>
         )}
@@ -94,8 +94,8 @@ export function ChoiceCards<T extends string>({
             value === o.value ? 'border-foreground/60 bg-muted/50 ring-1 ring-foreground/20' : 'bg-transparent',
           )}
         >
-          <div className="text-sm font-medium">{o.title}</div>
-          {o.description && <div className="mt-0.5 text-xs text-muted-foreground">{o.description}</div>}
+          <div className="type-heading">{o.title}</div>
+          {o.description && <div className="type-caption mt-1">{o.description}</div>}
         </button>
       ))}
     </div>

@@ -2,9 +2,10 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import type { PublicState } from '../../shared/types'
 import { useApi } from './api'
 
-export type Route = 'library' | 'rules' | 'review' | 'apply' | 'history' | 'settings'
-export type Scope = 'library' | 'inbox'
-const ROUTES: Route[] = ['library', 'rules', 'review', 'apply', 'history', 'settings']
+// The flow is Scan → Match → Review → Organize. Library is the overview; Album is one album's detail.
+export type Route = 'library' | 'review' | 'organize' | 'history' | 'rules' | 'settings' | 'album'
+const ROUTES: Route[] = ['library', 'review', 'organize', 'history', 'rules', 'settings', 'album']
+const RENAMED: Record<string, Route> = { apply: 'organize', inbox: 'library' } // old bookmarks
 
 interface Ctx {
   state: PublicState | null
@@ -14,21 +15,19 @@ interface Ctx {
   route: Route
   param: string | null
   go: (r: Route, param?: string) => void
-  scope: Scope
-  setScope: (s: Scope) => void
 }
 
 const AppCtx = createContext<Ctx | null>(null)
 
 function readRoute(): { route: Route; param: string | null } {
-  const [r, param] = location.hash.replace(/^#\/?/, '').split('/') as [Route, string | undefined]
-  return { route: ROUTES.includes(r) ? r : 'library', param: param ?? null }
+  const [raw, param] = location.hash.replace(/^#\/?/, '').split('/')
+  const r = (RENAMED[raw] ?? raw) as Route
+  return { route: ROUTES.includes(r) ? r : 'library', param: param ? decodeURIComponent(param) : null }
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const { data, error, reload } = useApi<PublicState>('/state', (e) => e.type === 'state' || e.type === 'albums' || (e.type === 'job' && e.job?.status !== 'running'))
+  const { data, error, reload } = useApi<PublicState>('/state', (e) => e.type === 'state' || e.type === 'albums' || e.type === 'album' || (e.type === 'job' && e.job?.status !== 'running'))
   const [{ route, param }, setRoute] = useState(readRoute)
-  const [scope, setScope] = useState<Scope>('library')
   const offline = !!error && !error.status
   // Keep retrying while the server is unreachable (stopped, restarting, or busy).
   useEffect(() => {
@@ -42,12 +41,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('hashchange', on)
   }, [])
   const go = (r: Route, p?: string) => {
-    location.hash = p ? `/${r}/${p}` : `/${r}`
+    location.hash = p ? `/${r}/${encodeURIComponent(p)}` : `/${r}`
     window.scrollTo({ top: 0 })
   }
-  return (
-    <AppCtx.Provider value={{ state: data, authError: error?.status === 401, offline, reload, route, param, go, scope, setScope }}>{children}</AppCtx.Provider>
-  )
+  return <AppCtx.Provider value={{ state: data, authError: error?.status === 401, offline, reload, route, param, go }}>{children}</AppCtx.Provider>
 }
 
 export function useApp() {
@@ -55,5 +52,3 @@ export function useApp() {
   if (!ctx) throw new Error('useApp outside AppProvider')
   return ctx
 }
-
-export const scopeQuery = (scope: Scope) => (scope === 'inbox' ? '?scope=inbox' : '')

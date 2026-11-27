@@ -23,6 +23,36 @@ function tree(dir: string, base = dir): string[] {
 }
 
 describe('apply + undo', () => {
+  it.each(['move-with-album', 'leftovers-folder'] as const)('moves shared extras once with %s and restores them on undo', async (leftovers) => {
+    const root = mkdtempSync(path.join(tmpdir(), 'slimtunes-shared-'))
+    const sharedRules = { ...rules, leftovers }
+    for (const title of ['First', 'Second']) {
+      writeAudio(path.join(root, `${title}.mp3`), 100, { title, artist: 'Band', album: title, track: 1 })
+    }
+    const cue = path.join(root, 'Black on Both Sides.cue')
+    writeFileSync(cue, 'shared cue contents')
+    const before = tree(root).sort()
+    await scanLibrary(root, noop)
+    const albums = listAlbums(root)
+    expect(albums).toHaveLength(2)
+    for (const [i, album] of albums.entries()) {
+      const rel = release([track(1, 1, album.title, 100, 'Band')], {
+        id: `${i + 5}5555555-5555-5555-5555-555555555555`, artist: 'Band', title: album.title,
+      })
+      putAlbum(root, { ...album, status: 'accepted', release: rel, chosen: rel, alignment: align(albumFiles(album.id), rel) })
+    }
+    const plan = await buildPlan({ srcRoot: root, destRoot: root, rules: sharedRules, genres: async () => [] })
+    expect(plan.ops.filter((op) => op.kind === 'move' && op.from === cue)).toHaveLength(1)
+    expect(plan.counts.leftovers).toBe(1)
+    const runId = await applyPlan(plan, sharedRules, 'manual', noop)
+    expect(readFileSync(path.join(root, '_leftovers', path.basename(cue)), 'utf8')).toBe('shared cue contents')
+    const rerun = await buildPlan({ srcRoot: root, destRoot: root, rules: sharedRules, genres: async () => [] })
+    expect(rerun.ops).toHaveLength(0)
+    expect((await undoRun(runId, noop)).missing).toEqual([])
+    expect(tree(root).sort()).toEqual(before)
+    expect(readFileSync(cue, 'utf8')).toBe('shared cue contents')
+  })
+
   it('organizes files, writes tags, and undo restores everything exactly', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'slimtunes-lib-'))
     writeAudio(path.join(root, 'dp - disc', '01 one more time.mp3'), 320, { title: 'one more time', artist: 'daft punk', album: 'discovery', track: 1 })

@@ -4,10 +4,11 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { useApi } from '@/lib/api'
+import { api, useApi } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 interface Listing {
+  nativePicker: boolean
   path: string
   parent: string | null
   dirs: string[]
@@ -31,7 +32,9 @@ export function FolderPicker({
 }) {
   const [path, setPath] = useState<string>(initial ?? '')
   const [typed, setTyped] = useState<string | null>(null)
-  const { data, error } = useApi<Listing>(open ? `/fs?path=${encodeURIComponent(path)}` : null)
+  const [choosing, setChoosing] = useState(false)
+  const [nativeError, setNativeError] = useState<string | null>(null)
+  const { data, error, loading } = useApi<Listing>(open ? `/fs?path=${encodeURIComponent(path)}` : null)
   const current = data?.path ?? path
 
   return (
@@ -41,6 +44,28 @@ export function FolderPicker({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        {data?.nativePicker && (
+          <div className="space-y-2">
+            <Button disabled={choosing} onClick={async () => {
+              setChoosing(true)
+              setNativeError(null)
+              try {
+                const result = await api<{ path: string | null }>('/fs/choose', { method: 'POST' })
+                if (result.path) {
+                  setTyped(null)
+                  setPath(result.path)
+                }
+              } catch (e) {
+                setNativeError(e instanceof Error ? e.message : 'Could not open the folder picker.')
+              } finally {
+                setChoosing(false)
+              }
+            }}>
+              <Folder /> {choosing ? 'Choose a folder on your Mac…' : 'Browse in Finder'}
+            </Button>
+            {nativeError && <p role="alert" className="text-sm text-destructive">{nativeError}</p>}
+          </div>
+        )}
         <div className="grid grid-cols-[160px_1fr] gap-4">
           <nav className="flex flex-col gap-0.5 text-sm">
             {data?.places.map((p, i) => {
@@ -109,6 +134,7 @@ export function FolderPicker({
             Cancel
           </Button>
           <Button
+            disabled={choosing || loading || !data || !!error}
             onClick={() => {
               onPick(current)
               onOpenChange(false)

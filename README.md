@@ -17,7 +17,7 @@ It's a small, focused alternative to Lidarr and Picard. It does one job: **clean
 - **Previews everything first**, and **undo** puts every file, name, tag and folder back
 - **Cleans up after itself**: removes emptied and empty folders (including macOS `._` clutter on FAT/exFAT drives), sets lower-quality duplicates aside in `_duplicates`, and collects stray extras in `_leftovers`
 - **Keeps your library tidy**: each preview re-checks already-organized albums, restores missing covers and applies rule changes. Anything already correct is skipped, so re-runs are fast even on slow USB drives.
-- **Inbox**: watches a downloads folder and files new music automatically
+- **New music**: drop it anywhere in your library folder and rescan. Only new or changed files are read, so it's quick.
 - **Fingerprinting** (optional) identifies untagged files with [AcoustID](https://acoustid.org)
 
 ## Run it

@@ -1,5 +1,8 @@
 // Types shared by the server (server/*) and the UI (src/*).
 
+/** "Confirm likely matches" in Review accepts albums at or above this confidence. */
+export const LIKELY_MATCH = 0.75
+
 export type AlbumStatus =
   | 'pending' // scanned, not matched yet
   | 'matched' // auto-accepted (confidence >= threshold)
@@ -120,6 +123,15 @@ export interface AlbumDetail extends AlbumSummary {
   duplicateOf: { id: string; title: string; folder: string; fileCount: number; lossless: boolean }[]
   duplicateFiles: string[]
   singles: Record<string, { recordingId: string; title: string; artist: string }>
+  destFolder: string | null // where the chosen release would be filed, relative to the library
+}
+
+/** A candidate release fully compared against an album's files. */
+export interface Comparison {
+  release: Release
+  alignment: Alignment[]
+  confidence: number
+  destFolder: string | null
 }
 
 export interface Rules {
@@ -151,20 +163,18 @@ export interface Rules {
 export interface Settings {
   libraryRoot: string | null
   acoustidKey: string // never sent back to the UI, only `hasAcoustidKey`
-  inbox: { enabled: boolean; path: string; autoApply: boolean }
 }
 
 export interface PublicState {
   libraryRoot: string | null
   hasAcoustidKey: boolean
   fpcalc: boolean
-  inbox: Settings['inbox']
   rules: Rules
   stats: { tracks: number; albums: number; byStatus: Partial<Record<AlbumStatus, number>> }
   job: Job | null
 }
 
-export type JobKind = 'scan' | 'match' | 'plan' | 'apply' | 'undo' | 'fingerprint' | 'inbox'
+export type JobKind = 'scan' | 'match' | 'plan' | 'apply' | 'undo' | 'fingerprint'
 
 export interface Job {
   kind: JobKind
@@ -199,6 +209,13 @@ export interface Plan {
   counts: { moves: number; tagWrites: number; art: number; rmdirs: number; duplicates: number; leftovers: number }
 }
 
+/** GET /plan: the latest preview, and whether anything changed since it was built. */
+export interface PlanState {
+  plan: (Plan & { destRoot: string }) | null
+  stale: boolean
+  version: number // bumps on every change that could alter the plan
+}
+
 export interface Run {
   id: number
   createdAt: number
@@ -206,7 +223,7 @@ export interface Run {
   status: 'applying' | 'applied' | 'failed' | 'undone' | 'undoing'
   albums: number
   ops: number
-  source: 'manual' | 'inbox'
+  source: 'manual' | 'inbox' // 'inbox' only on runs from before the Inbox feature was removed
 }
 
 export type ServerEvent =

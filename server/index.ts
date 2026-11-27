@@ -1,18 +1,19 @@
 import { timingSafeEqual } from 'node:crypto'
 import { existsSync, readdirSync, statSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
-import type { AlbumDetail, AlbumSummary, PublicState, Release, Rules, ServerEvent } from '../shared/types.ts'
+import type { AlbumDetail, AlbumSummary, Comparison, PlanState, PublicState, Release, Rules, ServerEvent } from '../shared/types.ts'
 import { hasFpcalc } from './acoustid.ts'
 import { applyPlan, listRuns, recoverInterruptedRuns, undoRun } from './applier.ts'
 import { config, DEFAULT_RULES, mergeRules, save } from './config.ts'
 import { type AlbumRow, albumFiles, db, getAlbum, listAlbums, putAlbum } from './db.ts'
-import { bus, currentJob, emit, HttpError, startJob } from './events.ts'
-import { processInbox, restartInbox } from './inbox.ts'
+import { bus, currentJob, emit, HttpError, runJob, startJob } from './events.ts'
+import { chooseFolder } from './folder-dialog.ts'
 import { addCandidate, chooseRelease, fingerprintAlbum, matchAlbum, matchAll, resolveSingles } from './matcher.ts'
 import { getEditions, getGenres, parseReleaseId } from './musicbrainz.ts'
 import { buildPlan, destFor, type ExecPlan } from './planner.ts'
@@ -42,17 +43,32 @@ app.onError((err, c) => {
   return c.json({ error: err.message }, status as 400)
 })
 
-type Scope = 'library' | 'inbox'
-function rootFor(scope: string | undefined): string {
-  const s: Scope = scope === 'inbox' ? 'inbox' : 'library'
-  const root = s === 'inbox' ? config.settings.inbox.path : config.settings.libraryRoot
-  if (!root) throw new HttpError(400, s === 'inbox' ? 'No inbox folder set' : 'Pick a library folder first')
+function libraryRoot(): string {
+  const root = config.settings.libraryRoot
+  if (!root) throw new HttpError(400, 'Pick a library folder first')
   return root
+}
+
+/** An album in the current library (rows left over from a previously chosen folder don't count). */
+function albumHome(id: string): { album: AlbumRow; root: string } {
+  const root = libraryRoot()
+  const row = db.prepare('SELECT root FROM albums WHERE id = ?').get(id) as { root: string } | undefined
+  const album = row?.root === root && getAlbum(id)
+  if (!album) throw new HttpError(404, 'Album not found')
+  return { album, root }
 }
 
 function summary(a: AlbumRow): AlbumSummary {
   const fileCount = (db.prepare('SELECT COUNT(*) AS n FROM tracks WHERE album_id = ?').get(a.id) as { n: number }).n
   return { id: a.id, title: a.title, artist: a.artist, folder: a.folder, fileCount, status: a.status, confidence: a.confidence, chosen: a.chosen, issues: a.issues }
+}
+
+/** Album folder (relative to the library) a release would be filed under with the current rules. */
+function destFolderFor(release: Release | null): string | null {
+  const first = release?.tracks[0]
+  if (!release || !first) return null
+  const dir = path.dirname(destFor(release, first, config.rules))
+  return config.rules.multiDisc === 'subfolder' && release.discCount > 1 ? path.dirname(dir) : dir
 }
 
 async function publicState(): Promise<PublicState> {
@@ -65,12 +81,27 @@ async function publicState(): Promise<PublicState> {
     libraryRoot: root,
     hasAcoustidKey: !!config.settings.acoustidKey,
     fpcalc: await hasFpcalc(),
-    inbox: config.settings.inbox,
     rules: config.rules,
     stats: { tracks, albums: albums.length, byStatus },
     job: currentJob(),
   }
 }
+
+/** Scan, then match whatever is new, as one hands-off pipeline. Throws 409 if something else is running. */
+function startPipeline(root: string) {
+  if (currentJob()?.status === 'running') throw new HttpError(409, `Busy: ${currentJob()!.kind} is still running`)
+  void (async () => {
+    await runJob('scan', (p) => scanLibrary(root, p))
+    if (listAlbums(root).some((a) => a.status === 'pending')) await runJob('match', (p) => matchAll(root, config.rules, p))
+  })().catch(() => {})
+}
+
+// --- plan freshness: anything that could change a plan bumps the version; a plan built from an older version is stale ---
+let version = 0
+bus.on('event', (e: ServerEvent) => {
+  if (e.type === 'album' || e.type === 'albums' || e.type === 'state') version++
+  else if (e.type === 'job' && e.job && e.job.status !== 'running' && e.job.kind !== 'plan') version++
+})
 
 const api = new Hono()
 
@@ -91,9 +122,23 @@ api.get('/events', (c) =>
 )
 
 // --- folder picker (browsers can't hand us real paths) ---
-api.get('/fs', (c) => {
-  const p = path.resolve(c.req.query('path') || homedir())
-  if (!existsSync(p) || !statSync(p).isDirectory()) throw new HttpError(400, 'Not a folder')
+api.post('/fs/choose', async (c) => {
+  try {
+    return c.json({ path: await chooseFolder() })
+  } catch (error) {
+    throw new HttpError(400, error instanceof Error ? error.message : 'Could not open the folder picker')
+  }
+})
+
+api.get('/fs', async (c) => {
+  let p = path.resolve(c.req.query('path') || homedir())
+  if (!(await stat(p).catch(() => null))?.isDirectory()) {
+    // A disconnected drive or moved library must not strand the picker before
+    // it can load Home and the available drives. Other invalid paths still fail.
+    const saved = config.settings.libraryRoot
+    if (!saved || path.resolve(saved) !== p) throw new HttpError(400, 'Not a folder')
+    p = homedir()
+  }
   const dirs = readdirSync(p, { withFileTypes: true })
     .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
     .map((d) => d.name)
@@ -102,7 +147,7 @@ api.get('/fs', (c) => {
   const music = path.join(homedir(), 'Music')
   if (existsSync(music)) places.push({ name: 'Music', path: music, kind: 'music' })
   places.push(...listDrives().map((d) => ({ ...d, kind: 'drive' as const })))
-  return c.json({ path: p, parent: path.dirname(p) === p ? null : path.dirname(p), dirs, places })
+  return c.json({ path: p, parent: path.dirname(p) === p ? null : path.dirname(p), dirs, places, nativePicker: process.platform === 'darwin' })
 })
 
 /** External, USB and network drives mounted under /Volumes (skips the boot disk alias and system volumes). */
@@ -127,26 +172,14 @@ api.post('/library', async (c) => {
   if (p === '/' || p === homedir()) throw new HttpError(400, 'Pick your music folder, not your whole drive or home folder')
   config.settings.libraryRoot = p
   save()
-  restartInbox()
   emit({ type: 'state' })
   return c.json({ ok: true })
 })
 
 api.put('/settings', async (c) => {
-  const body = await c.req.json<{ acoustidKey?: string; inbox?: Partial<PublicState['inbox']> }>()
+  const body = await c.req.json<{ acoustidKey?: string }>()
   if (body.acoustidKey !== undefined) config.settings.acoustidKey = body.acoustidKey.trim()
-  if (body.inbox) {
-    const next = { ...config.settings.inbox, ...body.inbox }
-    if (next.path) {
-      next.path = path.resolve(next.path)
-      const root = config.settings.libraryRoot
-      if (root && (next.path.startsWith(root + path.sep) || root.startsWith(next.path + path.sep) || root === next.path))
-        throw new HttpError(400, 'The inbox must be outside your library folder')
-    }
-    config.settings.inbox = next
-  }
   save()
-  restartInbox()
   emit({ type: 'state' })
   return c.json({ ok: true })
 })
@@ -210,23 +243,20 @@ api.post('/rules/preview', async (c) => {
 
 // --- scan / match ---
 api.post('/scan', (c) => {
-  const root = rootFor(c.req.query('scope'))
-  startJob('scan', (p) => scanLibrary(root, p))
+  startPipeline(libraryRoot())
   return c.json({ started: true })
 })
 
 api.post('/match', (c) => {
-  const root = rootFor(c.req.query('scope'))
+  const root = libraryRoot()
   startJob('match', (p) => matchAll(root, config.rules, p))
   return c.json({ started: true })
 })
 
-api.get('/albums', (c) => c.json(listAlbums(rootFor(c.req.query('scope'))).map(summary)))
+api.get('/albums', (c) => c.json(listAlbums(libraryRoot()).map(summary)))
 
 api.get('/albums/:id', (c) => {
-  const a = getAlbum(c.req.param('id'))
-  if (!a) throw new HttpError(404, 'Album not found')
-  const root = rootFor(c.req.query('scope'))
+  const { album: a, root } = albumHome(c.req.param('id'))
   const dupes = a.chosen?.releaseGroupId
     ? listAlbums(root)
         .filter((o) => o.id !== a.id && o.chosen?.releaseGroupId === a.chosen!.releaseGroupId)
@@ -244,18 +274,20 @@ api.get('/albums/:id', (c) => {
     duplicateOf: dupes,
     duplicateFiles: a.duplicateFiles,
     singles: a.singles,
+    destFolder: destFolderFor(a.release),
   }
   return c.json(detail)
 })
 
 /** Full release with alignment against this album's files (for comparing candidates in Review). */
 api.get('/albums/:id/compare/:releaseId', async (c) => {
-  const root = rootFor(c.req.query('scope'))
-  return c.json(await addCandidate(root, c.req.param('id'), c.req.param('releaseId'), 'edition', config.rules))
+  const { root } = albumHome(c.req.param('id'))
+  const r = await addCandidate(root, c.req.param('id'), c.req.param('releaseId'), 'edition', config.rules)
+  return c.json({ ...r, destFolder: destFolderFor(r.release) } satisfies Comparison)
 })
 
 api.post('/albums/:id/choose', async (c) => {
-  const root = rootFor(c.req.query('scope'))
+  const { root } = albumHome(c.req.param('id'))
   const { releaseId } = await c.req.json<{ releaseId: string }>()
   const id = parseReleaseId(releaseId)
   if (!id) throw new HttpError(400, 'That doesn’t look like a MusicBrainz release link')
@@ -264,18 +296,19 @@ api.post('/albums/:id/choose', async (c) => {
 })
 
 api.post('/albums/:id/search', async (c) => {
-  const root = rootFor(c.req.query('scope'))
+  const { root } = albumHome(c.req.param('id'))
   const q = await c.req.json<{ artist: string; album: string }>()
   await matchAlbum(root, c.req.param('id'), config.rules, { force: true, query: q })
   // A manual search always lands back in Review so the user confirms the pick.
   const a = getAlbum(c.req.param('id'))!
   a.status = a.candidates.length ? 'review' : 'unmatched'
   putAlbum(root, a)
+  emit({ type: 'album', id: a.id })
   return c.json({ ok: true })
 })
 
 api.post('/albums/:id/fingerprint', (c) => {
-  const root = rootFor(c.req.query('scope'))
+  const { root } = albumHome(c.req.param('id'))
   if (!config.settings.acoustidKey) throw new HttpError(400, 'Add an AcoustID key in Settings first')
   const id = c.req.param('id')
   startJob('fingerprint', (p) => fingerprintAlbum(root, id, config.rules, p))
@@ -290,10 +323,8 @@ api.get('/albums/:id/editions', async (c) => {
 })
 
 api.post('/albums/:id/action', async (c) => {
-  const root = rootFor(c.req.query('scope'))
+  const { album: a, root } = albumHome(c.req.param('id'))
   const { action } = await c.req.json<{ action: 'leave' | 'skip' | 'reset' | 'singles' | 'duplicate' | 'accept' }>()
-  const a = getAlbum(c.req.param('id'))
-  if (!a) throw new HttpError(404, 'Album not found')
   if (action === 'singles') {
     await resolveSingles(root, a.id)
     return c.json({ ok: true })
@@ -317,7 +348,7 @@ api.post('/albums/:id/action', async (c) => {
 
 /** Mark every review album at or above a confidence as accepted. */
 api.post('/albums/accept-all', async (c) => {
-  const root = rootFor(c.req.query('scope'))
+  const root = libraryRoot()
   const { min } = await c.req.json<{ min: number }>()
   let n = 0
   for (const a of listAlbums(root)) {
@@ -332,37 +363,50 @@ api.post('/albums/accept-all', async (c) => {
 })
 
 // --- plan / apply / history ---
-const plans = new Map<Scope, ExecPlan>()
+let current: { plan: ExecPlan; version: number } | null = null
+
+const planGenres = (rules: Rules) => (r: Release) => getGenres(r.releaseGroupId, r.artistIds[0], rules.genres.max)
 
 api.post('/plan', (c) => {
-  const scope: Scope = c.req.query('scope') === 'inbox' ? 'inbox' : 'library'
-  const srcRoot = rootFor(scope)
-  const destRoot = rootFor('library')
+  const root = libraryRoot()
   const rules = config.rules
+  const from = version // changes made while building still make this plan stale
   startJob('plan', async (p) => {
     p(0, 1, 'Working out where everything goes…')
-    const plan = await buildPlan({ srcRoot, destRoot, rules, genres: (r) => getGenres(r.releaseGroupId, r.artistIds[0], rules.genres.max) })
-    plans.set(scope, plan)
+    current = { plan: await buildPlan({ srcRoot: root, destRoot: root, rules, genres: planGenres(rules) }), version: from }
     p(1, 1, 'Ready')
   })
   return c.json({ started: true })
 })
 
 api.get('/plan', (c) => {
-  const plan = plans.get(c.req.query('scope') === 'inbox' ? 'inbox' : 'library')
-  if (!plan) return c.json(null)
-  const { tagValues: _t, srcRoot: _s, destRoot, ...pub } = plan
-  return c.json({ ...pub, destRoot })
+  const entry = current
+  let plan: PlanState['plan'] = null
+  if (entry) {
+    const { tagValues: _t, srcRoot: _s, ...pub } = entry.plan
+    plan = pub
+  }
+  return c.json({ plan, stale: !!entry && entry.version !== version, version } satisfies PlanState)
 })
 
-api.post('/apply', (c) => {
-  const scope: Scope = c.req.query('scope') === 'inbox' ? 'inbox' : 'library'
-  const plan = plans.get(scope)
-  if (!plan) throw new HttpError(400, 'Build a preview first')
-  if (Date.now() - plan.createdAt > 60 * 60 * 1000) throw new HttpError(400, 'Preview is over an hour old — rebuild it')
-  plans.delete(scope)
+/** Apply the current preview. `exclude` leaves some albums out (the plan is rebuilt for the rest). */
+api.post('/apply', async (c) => {
+  const { exclude = [] } = await c.req.json<{ exclude?: string[] }>().catch(() => ({ exclude: [] }))
+  const entry = current
+  if (!entry) throw new HttpError(400, 'Build a preview first')
+  if (entry.version !== version) throw new HttpError(409, 'Something changed since this preview was built — it’s being rebuilt')
+  if (Date.now() - entry.plan.createdAt > 60 * 60 * 1000) throw new HttpError(400, 'Preview is over an hour old — rebuild it')
   const rules = config.rules
-  startJob('apply', (p) => applyPlan(plan, rules, 'manual', p))
+  const skip = new Set(exclude)
+  const keep = entry.plan.albums.map((a) => a.albumId).filter((id) => !skip.has(id))
+  if (skip.size && !keep.length) throw new HttpError(400, 'Pick at least one album to organize')
+  const { srcRoot, destRoot } = entry.plan
+  startJob('apply', async (p) => {
+    // Leaving albums out changes which folders end up empty, so plan the rest from scratch rather than filtering ops.
+    const plan = skip.size ? await buildPlan({ srcRoot, destRoot, rules, albumIds: keep, genres: planGenres(rules) }) : entry.plan
+    return applyPlan(plan, rules, 'manual', p)
+  })
+  current = null
   return c.json({ started: true })
 })
 
@@ -370,11 +414,6 @@ api.get('/runs', (c) => c.json(listRuns()))
 api.post('/runs/:id/undo', (c) => {
   const id = Number(c.req.param('id'))
   startJob('undo', (p) => undoRun(id, p))
-  return c.json({ started: true })
-})
-
-api.post('/inbox/process', (c) => {
-  void processInbox().catch((e) => console.error('[inbox]', e))
   return c.json({ started: true })
 })
 
@@ -397,10 +436,9 @@ const server = serve({ fetch: app.fetch, port: PORT, hostname: '127.0.0.1' }, ()
   const url = `http://127.0.0.1:${uiPort}/?t=${config.token}`
   console.log(`\n  SlimTunes is running → ${url}\n`)
   if (process.env.SLIMTUNES_OPEN === '1') void openUrl(url)
-  restartInbox()
   // After a crash mid-apply, files moved but the database didn't catch up — rescan so the UI matches the disk.
   const root = config.settings.libraryRoot
-  if (interrupted && root && existsSync(root)) startJob('scan', (p) => scanLibrary(root, p))
+  if (interrupted && root && existsSync(root)) startPipeline(root)
 })
 
 // Already running (e.g. as a background service)? Just open it instead of failing.

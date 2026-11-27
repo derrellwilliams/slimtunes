@@ -33,15 +33,17 @@ interface ConfigFile {
 function load(): ConfigFile {
   const fallback: ConfigFile = {
     token: randomBytes(24).toString('base64url'),
-    settings: { libraryRoot: null, acoustidKey: '', inbox: { enabled: false, path: '', autoApply: true } },
+    settings: { libraryRoot: null, acoustidKey: '' },
     rules: DEFAULT_RULES,
   }
   if (!existsSync(CONFIG_PATH)) return fallback
   try {
     const raw = JSON.parse(readFileSync(CONFIG_PATH, 'utf8')) as Partial<ConfigFile>
+    // Older configs carry an `inbox` setting (feature removed); drop it so it isn't saved back.
+    const { inbox: _inbox, ...settings } = (raw.settings ?? {}) as Partial<Settings> & { inbox?: unknown }
     return {
       token: raw.token || fallback.token,
-      settings: { ...fallback.settings, ...raw.settings, inbox: { ...fallback.settings.inbox, ...raw.settings?.inbox } },
+      settings: { ...fallback.settings, ...settings },
       rules: mergeRules(raw.rules),
     }
   } catch {

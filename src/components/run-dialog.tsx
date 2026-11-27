@@ -1,0 +1,185 @@
+import { AlertTriangle, CheckCircle2, FileAudio, Image, Loader2, RotateCcw, Tags } from 'lucide-react'
+import type { ComponentType } from 'react'
+import type { Run } from '../../shared/types'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { api, useServerEvents } from '@/lib/api'
+import { useApp } from '@/lib/app'
+import { etaFor, useJob } from '@/lib/job'
+import { closeRun, openRun, type RunRequest, updateRun, useRun } from '@/lib/run'
+import { plural } from '@/lib/stats'
+import { cn } from '@/lib/utils'
+
+/**
+ * Organizing and undoing move real files, so they get the user's full attention:
+ * confirm → live progress → result, with Undo one click away.
+ */
+export function RunDialog() {
+  const run = useRun()
+  const job = useJob()
+  const { go } = useApp()
+
+  useServerEvents((e) => {
+    if (run?.phase !== 'running' || e.type !== 'job' || !e.job || e.job.kind !== run.request.kind || e.job.status === 'running') return
+    updateRun(e.job.status === 'done' ? { phase: 'done' } : { phase: 'error', error: e.job.message })
+  })
+
+  if (!run) return null
+  const { request: r, phase } = run
+
+  const start = async (req: RunRequest = r) => {
+    if (req !== r) openRun(req)
+    updateRun({ phase: 'running', error: undefined })
+    try {
+      if (req.kind === 'apply') await api('/apply', { body: { exclude: req.exclude } })
+      else await api(`/runs/${req.runId}/undo`, { body: {} })
+    } catch (e) {
+      updateRun({ phase: 'error', error: (e as Error).message })
+    }
+  }
+
+  const undoLatest = async () => {
+    try {
+      const latest = (await api<Run[]>('/runs')).find((x) => x.status === 'applied' || x.status === 'failed')
+      if (latest) await start({ kind: 'undo', runId: latest.id, albums: latest.albums })
+    } catch (e) {
+      updateRun({ phase: 'error', error: (e as Error).message })
+    }
+  }
+
+  const finish = () => {
+    closeRun()
+    if (r.kind === 'apply') go('library')
+  }
+
+  // Closing mid-run just hides the dialog; progress carries on in the activity dock.
+  const onOpenChange = (open: boolean) => {
+    if (open) return
+    if (phase === 'done') finish()
+    else closeRun()
+  }
+
+  const live = job?.kind === r.kind && job.status === 'running' ? job : null
+  const pct = live?.total ? Math.round((live.done / live.total) * 100) : null
+  const eta = etaFor(live)
+
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent showCloseButton={phase !== 'running'} className="sm:max-w-md">
+        {phase === 'confirm' && (
+          <>
+            <DialogHeader>
+              <DialogTitle>{r.kind === 'apply' ? `Organize ${plural(r.albums, 'album')}?` : 'Undo this run?'}</DialogTitle>
+              <DialogDescription>
+                {r.kind === 'apply'
+                  ? 'Every move and tag change is recorded, so you can put it all back with one click.'
+                  : `Moves ${plural(r.albums, 'album')} back to where they were and restores their original tags and art.`}
+              </DialogDescription>
+            </DialogHeader>
+            {r.kind === 'apply' && (
+              <div className="grid grid-cols-3 gap-2">
+                <Stat icon={FileAudio} label="files moved" n={r.counts.moves} />
+                <Stat icon={Tags} label="tags updated" n={r.counts.tagWrites} />
+                <Stat icon={Image} label="covers added" n={r.counts.art} />
+              </div>
+            )}
+            <DialogFooter>
+              <Button variant="ghost" onClick={closeRun}>
+                Cancel
+              </Button>
+              <Button autoFocus onClick={() => void start()}>
+                {r.kind === 'apply' ? 'Organize' : 'Undo run'}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+
+        {phase === 'running' && (
+          <>
+            <DialogHeader>
+              <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted">
+                <Loader2 className="size-5 animate-spin" />
+              </div>
+              <DialogTitle>{r.kind === 'apply' ? 'Organizing your library' : 'Putting everything back'}</DialogTitle>
+              <DialogDescription className="truncate">{live?.message || 'Getting started…'}</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2" aria-live="polite">
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className={cn('h-full rounded-full bg-foreground transition-[width] duration-300', pct === null && 'w-1/4 animate-pulse')}
+                  style={pct !== null ? { width: `${pct}%` } : undefined}
+                />
+              </div>
+              <div className="type-caption flex justify-between">
+                <span>{live?.total ? `${live.done.toLocaleString()} of ${plural(live.total, 'change')}` : ' '}</span>
+                <span>{eta ?? (pct !== null ? `${pct}%` : '')}</span>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="ghost" onClick={closeRun}>
+                Hide — keep going in the background
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+
+        {phase === 'done' && (
+          <>
+            <DialogHeader>
+              <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-success/15">
+                <CheckCircle2 className="size-5 text-success" />
+              </div>
+              <DialogTitle>{r.kind === 'apply' ? 'Your library is organized' : 'Everything is back where it was'}</DialogTitle>
+              <DialogDescription>
+                {r.kind === 'apply'
+                  ? `${plural(r.albums, 'album')} filed, ${plural(r.counts.moves, 'file')} moved, ${plural(r.counts.art, 'cover')} added.`
+                  : `${plural(r.albums, 'album')} restored with their original names, tags and art.`}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              {r.kind === 'apply' && (
+                <Button variant="outline" onClick={() => void undoLatest()}>
+                  <RotateCcw /> Undo
+                </Button>
+              )}
+              <Button autoFocus onClick={finish}>
+                Done
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+
+        {phase === 'error' && (
+          <>
+            <DialogHeader>
+              <div className="mb-2 flex size-10 items-center justify-center rounded-full bg-destructive/15">
+                <AlertTriangle className="size-5 text-destructive" />
+              </div>
+              <DialogTitle>{r.kind === 'apply' ? 'Organizing stopped' : 'Undo stopped'}</DialogTitle>
+              <DialogDescription>{run.error}</DialogDescription>
+            </DialogHeader>
+            {r.kind === 'apply' && <p className="type-body text-muted-foreground">Anything that already moved is recorded, so you can still undo it.</p>}
+            <DialogFooter>
+              {r.kind === 'apply' && (
+                <Button variant="outline" onClick={() => void undoLatest()}>
+                  <RotateCcw /> Undo what changed
+                </Button>
+              )}
+              <Button onClick={closeRun}>Close</Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function Stat({ icon: Icon, label, n }: { icon: ComponentType<{ className?: string }>; label: string; n: number }) {
+  return (
+    <div className="rounded-lg border bg-muted/30 px-3 py-2.5">
+      <Icon className="mb-3 size-4 text-muted-foreground" />
+      <div className="text-2xl leading-none font-bold tracking-[-0.02em] tabular-nums [font-stretch:125%]">{n.toLocaleString()}</div>
+      <div className="type-label mt-2 text-muted-foreground">{label}</div>
+    </div>
+  )
+}
