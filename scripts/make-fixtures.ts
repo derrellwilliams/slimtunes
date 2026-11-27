@@ -1,6 +1,6 @@
 // Builds a deliberately messy library for trying SlimTunes end to end.
 // Usage: npm run fixtures -- /tmp/slimtunes-demo [--messy] [--albums 2000 [--tracks 10]]
-//   --messy   adds the failure cases from docs/plans/code-review.md (collisions, corrupt file, locked folder, …)
+//   --messy   adds failure cases: a second copy of an organized album, colliding destinations, a corrupt file, a case-only rename, a locked folder
 //   --albums  adds N generated albums of --tracks files each (2000 × 10 = 20,000 files) for timing checks
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
