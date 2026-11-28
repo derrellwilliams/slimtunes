@@ -43,7 +43,7 @@ function Sidebar() {
   }
   return (
     // A floating card inset 12px from the window, same radius as the other cards, no border.
-    // Its 12px inset + pt-7 (28px) = 40px, the page's top padding, so the nav starts on the same line as the page title.
+    // Its 12px inset + pt-7 (28px) puts the nav 40px from the top, 12px above the page title (pages start at 52px).
     <aside className="sticky top-3 m-3 flex h-[calc(100svh-1.5rem)] w-60 shrink-0 flex-col rounded-xl bg-sidebar px-3 pt-7 pb-5">
       <nav className="flex flex-col gap-0.5" aria-label="Main">
         <div className="type-label px-2.5 pb-2 text-muted-foreground/80">Workflow</div>
@@ -119,7 +119,7 @@ function Main() {
       <Sidebar />
       <main className="min-w-0 flex-1 overflow-x-clip">
         {/* Bottom padding keeps the last rows clear of the activity dock. */}
-        <div className="mx-auto max-w-6xl px-8 pt-10 pb-32">
+        <div className="mx-auto max-w-6xl px-8 pt-13 pb-32">
           <Page key={`${route}/${route === 'album' ? param : ''}`} />
         </div>
       </main>

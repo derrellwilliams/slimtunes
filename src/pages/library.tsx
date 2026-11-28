@@ -49,6 +49,7 @@ export function LibraryPage() {
   return (
     <>
       <PageHeader
+        wordmark
         title="Library"
         description={<span className="type-path">{state.libraryRoot}</span>}
         actions={
