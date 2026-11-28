@@ -7,7 +7,7 @@ import { writeAudio } from '../scripts/fixture-audio.ts'
 import { applyPlan } from '../server/applier.ts'
 import { DATA_DIR, DEFAULT_RULES, rulesProblem, save } from '../server/config.ts'
 import { albumFiles, db, getAlbum, listAlbums, putAlbum, tx } from '../server/db.ts'
-import { align } from '../server/matcher.ts'
+import { align, requeueAlbums } from '../server/matcher.ts'
 import { buildPlan } from '../server/planner.ts'
 import { checkLibraryFolder } from '../server/safepath.ts'
 import { albumId, regroup, scanLibrary } from '../server/scanner.ts'
@@ -75,6 +75,27 @@ describe('singles', () => {
     const [moved] = albumFiles(done.id)
     putAlbum(root, { ...done, status: 'singles', singles: { [moved.path]: single } })
     expect((await plan(root)).ops).toHaveLength(0)
+  })
+})
+
+describe('undo a review decision', () => {
+  it('puts decided albums back in the queue, keeps the pick, and leaves organized albums alone', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'slimtunes-requeue-'))
+    writeAudio(path.join(root, 'A', 'one.mp3'), 100, { title: 'one', artist: 'Band', album: 'A' })
+    writeAudio(path.join(root, 'B', 'one.mp3'), 100, { title: 'one', artist: 'Band', album: 'B' })
+    writeAudio(path.join(root, 'C', 'one.mp3'), 100, { title: 'one', artist: 'Band', album: 'C' })
+    await scanLibrary(root, noop)
+    const [a, b, c] = listAlbums(root).sort((x, y) => x.folder.localeCompare(y.folder))
+    const rel = release([track(1, 1, 'one', 100)])
+    const candidate = { release: rel, confidence: 0.8, alignment: align(albumFiles(a.id), rel), source: 'search' as const }
+    putAlbum(root, { ...a, status: 'accepted', release: rel, chosen: rel, candidates: [candidate] })
+    putAlbum(root, { ...b, status: 'skipped' })
+    putAlbum(root, { ...c, status: 'applied', release: rel, chosen: rel, candidates: [candidate] })
+
+    expect(requeueAlbums(root, [a.id, b.id, c.id, 'missing'])).toBe(2)
+    expect(getAlbum(a.id)).toMatchObject({ status: 'review', chosen: { id: rel.id } })
+    expect(getAlbum(b.id)?.status).toBe('unmatched') // no candidates to review
+    expect(getAlbum(c.id)?.status).toBe('applied')
   })
 })
 

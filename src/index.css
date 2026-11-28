@@ -143,6 +143,7 @@
  *
  *   type-display   page titles             40 / 900 / wide
  *   type-figure    big numbers             44 / 700 / semi-wide, tabular
+ *   type-stat      small counts            20 / 700 / semi-wide, tabular (summary bars, dialog stats)
  *   type-title     card + dialog titles    18 / 700 / slightly wide
  *   type-heading   list item titles        14 / 600
  *   type-body      running text            14 / 400 (the default)
@@ -167,6 +168,14 @@
   font-weight: 700;
   font-stretch: 125%;
   letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+@utility type-stat {
+  font-size: 1.25rem;
+  line-height: 1;
+  font-weight: 700;
+  font-stretch: 125%;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 @utility type-title {

@@ -212,7 +212,7 @@ function Stat({ icon: Icon, label, n }: { icon: ComponentType<{ className?: stri
   return (
     <div className="rounded-lg border bg-muted/30 px-3 py-2.5">
       <Icon className="mb-3 size-4 text-muted-foreground" />
-      <div className="text-2xl leading-none font-bold tracking-[-0.02em] tabular-nums [font-stretch:125%]">{n.toLocaleString()}</div>
+      <div className="type-stat">{n.toLocaleString()}</div>
       <div className="type-label mt-2 text-muted-foreground">{label}</div>
     </div>
   )

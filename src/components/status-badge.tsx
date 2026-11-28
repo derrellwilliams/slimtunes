@@ -14,22 +14,32 @@ const LABEL: Record<AlbumStatus, string> = {
   applied: 'Organized',
 }
 
-const TONE: Record<AlbumStatus, string> = {
-  pending: 'bg-muted text-muted-foreground',
-  matched: 'bg-success text-background',
-  accepted: 'bg-success text-background',
-  applied: 'bg-info text-background',
+// Only the statuses that need you get a filled pill. Everything settled is a quiet dot + label, so a long
+// list of finished albums doesn't read as a wall of colour.
+const NEEDS_YOU: Partial<Record<AlbumStatus, string>> = {
   review: 'bg-warning text-background',
   unmatched: 'bg-destructive text-background',
-  singles: 'bg-special text-background',
-  duplicate: 'bg-duplicate text-background',
-  leave: 'bg-muted text-muted-foreground',
-  skipped: 'bg-muted text-muted-foreground',
+}
+
+const DOT: Record<AlbumStatus, string> = {
+  pending: 'bg-muted-foreground/50',
+  matched: 'bg-success',
+  accepted: 'bg-success',
+  applied: 'bg-muted-foreground/50',
+  review: 'bg-warning',
+  unmatched: 'bg-destructive',
+  singles: 'bg-special',
+  duplicate: 'bg-duplicate',
+  leave: 'bg-muted-foreground/50',
+  skipped: 'bg-muted-foreground/50',
 }
 
 export function StatusBadge({ status, className }: { status: AlbumStatus; className?: string }) {
+  const fill = NEEDS_YOU[status]
+  if (fill) return <span className={cn('type-label inline-flex h-5 items-center rounded-full px-2', fill, className)}>{LABEL[status]}</span>
   return (
-    <span className={cn('inline-flex h-5 items-center rounded-full px-2 text-[0.625rem] leading-none font-bold tracking-[0.08em] uppercase [font-stretch:115%]', TONE[status], className)}>
+    <span className={cn('type-label inline-flex h-5 items-center gap-1.5 text-muted-foreground', className)}>
+      <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', DOT[status])} />
       {LABEL[status]}
     </span>
   )
@@ -40,11 +50,13 @@ export function ConfidenceMeter({ value, compact }: { value: number | null; comp
   const pct = Math.round(value * 100)
   const tone = pct >= 90 ? 'bg-success' : pct >= 70 ? 'bg-warning' : 'bg-destructive'
   return (
-    <span className="inline-flex items-center gap-2 tabular-nums" aria-label={`${pct}% confident`}>
-      <span className={cn('h-1 overflow-hidden rounded-full bg-muted', compact ? 'w-6' : 'w-12')}>
+    <span className="inline-flex items-center gap-2 tabular-nums">
+      <span aria-hidden className={cn('h-1 overflow-hidden rounded-full bg-muted', compact ? 'w-6' : 'w-12')}>
         <span className={cn('block h-full rounded-full', tone)} style={{ width: `${pct}%` }} />
       </span>
-      <span className="type-caption tabular-nums">{pct}%</span>
+      <span className="type-caption tabular-nums">
+        {pct}%<span className="sr-only"> confident</span>
+      </span>
     </span>
   )
 }

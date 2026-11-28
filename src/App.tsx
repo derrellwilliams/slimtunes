@@ -46,11 +46,11 @@ function Sidebar() {
     // Its 12px inset + pt-7 (28px) = 40px, the page's top padding, so the nav starts on the same line as the page title.
     <aside className="sticky top-3 m-3 flex h-[calc(100svh-1.5rem)] w-60 shrink-0 flex-col rounded-xl bg-sidebar px-3 pt-7 pb-5">
       <nav className="flex flex-col gap-0.5" aria-label="Main">
-        <div className="type-label px-2.5 pb-2 text-muted-foreground/70">Workflow</div>
+        <div className="type-label px-2.5 pb-2 text-muted-foreground/80">Workflow</div>
         {WORK.map((item) => (
           <NavButton key={item.route} item={item} count={counts[item.route]} />
         ))}
-        <div className="type-label px-2.5 pt-6 pb-2 text-muted-foreground/70">Setup</div>
+        <div className="type-label px-2.5 pt-6 pb-2 text-muted-foreground/80">Setup</div>
         {SETUP.map((item) => (
           <NavButton key={item.route} item={item} />
         ))}

@@ -291,6 +291,23 @@ export async function fingerprintAlbum(root: string, id: string, rules: Rules, p
   return { releases: top.length, recordings: Object.keys(singles).length }
 }
 
+/** Statuses a Review decision can set, and so the ones "Undo" can take back. Organized albums stay put. */
+const DECIDED = new Set<AlbumRow['status']>(['accepted', 'singles', 'leave', 'skipped', 'duplicate'])
+
+/** Undo a Review decision: put albums back in the queue with their candidates and pick intact. */
+export function requeueAlbums(root: string, ids: string[]) {
+  let n = 0
+  for (const id of ids) {
+    const album = getAlbum(id)
+    if (!album || !DECIDED.has(album.status)) continue
+    album.status = album.candidates.length ? 'review' : 'unmatched'
+    putAlbum(root, album)
+    n++
+  }
+  if (n) emit({ type: 'albums' })
+  return n
+}
+
 /** Treat files as standalone recordings: find each one on MusicBrainz by fingerprint or tags. */
 export async function resolveSingles(root: string, id: string) {
   const album = getAlbum(id)

@@ -147,7 +147,7 @@ function Count({ icon: Icon, label, n }: { icon: typeof FileAudio; label: string
   return (
     <div className="flex items-baseline gap-1.5 text-sm">
       <Icon className="size-3.5 self-center text-muted-foreground" />
-      <span className="text-base font-bold tabular-nums [font-stretch:125%]">{n.toLocaleString()}</span>
+      <span className="type-stat">{n.toLocaleString()}</span>
       <span className="text-muted-foreground">{label}</span>
     </div>
   )
@@ -166,7 +166,7 @@ function AlbumPlan({ a, on, onToggle }: { a: PlanAlbum; on: boolean; onToggle: (
         <button onClick={() => setOpen(!open)} aria-expanded={open} className="focus-ring flex min-w-0 flex-1 items-center gap-3 rounded text-left">
           <AlbumCover releaseId={a.releaseId} className="size-9 rounded-md" />
           <div className="min-w-0 flex-1">
-            <div className="type-path truncate text-[0.8125rem] text-foreground">{a.destFolder}/</div>
+            <div className="type-path truncate text-[0.8125rem] text-foreground" title={`${a.destFolder}/`}>{a.destFolder}/</div>
             <div className="type-caption mt-0.5 truncate">
               {from && from !== a.destFolder && <>from {from} · </>}
               {plural(a.moves.length, 'file')}

@@ -14,7 +14,7 @@ import { config, DEFAULT_RULES, mergeRules, rulesProblem, save } from './config.
 import { type AlbumRow, albumFiles, countByStatus, db, getAlbum, listAlbums, listSummaries, putAlbum } from './db.ts'
 import { bus, currentJob, emit, HttpError, isBusy, startJob, startPipeline } from './events.ts'
 import { chooseFolder } from './folder-dialog.ts'
-import { addCandidate, chooseRelease, fingerprintAlbum, matchAlbum, matchAll, resolveSingles } from './matcher.ts'
+import { addCandidate, chooseRelease, fingerprintAlbum, matchAlbum, matchAll, requeueAlbums, resolveSingles } from './matcher.ts'
 import { getEditions, getGenres, parseReleaseId } from './musicbrainz.ts'
 import { buildPlan, destFor, type ExecPlan, settleOrganized } from './planner.ts'
 import { scanLibrary } from './scanner.ts'
@@ -361,16 +361,23 @@ api.post('/albums/:id/action', async (c) => {
 api.post('/albums/accept-all', async (c) => {
   const root = libraryRoot()
   const { min } = await c.req.json<{ min: number }>()
-  let n = 0
+  const ids: string[] = []
   for (const a of listAlbums(root)) {
     if (a.status === 'review' && a.release && (a.confidence ?? 0) >= min && !a.issues.some((i) => i.kind === 'duplicate-album')) {
       a.status = 'accepted'
       putAlbum(root, a)
-      n++
+      ids.push(a.id)
     }
   }
   emit({ type: 'albums' })
-  return c.json({ accepted: n })
+  return c.json({ accepted: ids.length, ids })
+})
+
+/** Undo Review decisions (one album or a bulk confirm): back into the queue, nothing else changes. */
+api.post('/albums/requeue', async (c) => {
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) throw new HttpError(400, 'ids must be a list of album ids')
+  return c.json({ requeued: requeueAlbums(libraryRoot(), ids) })
 })
 
 // --- plan / apply / history ---

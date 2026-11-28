@@ -47,6 +47,19 @@ import { cn } from '@/lib/utils'
 
 const QUEUE = new Set(['review', 'unmatched'])
 
+/** Every Review decision advances at once, so each one offers an Undo that puts the albums back in the queue. */
+function undoToast(message: string, ids: string[], after?: () => void) {
+  toast.success(message, {
+    action: {
+      label: 'Undo',
+      onClick: () =>
+        void api('/albums/requeue', { body: { ids } })
+          .then(() => after?.())
+          .catch((e: Error) => toast.error(e.message)),
+    },
+  })
+}
+
 /** The review queue: the list on the left, one album on the right. */
 export function ReviewPage() {
   const { param, go, state } = useApp()
@@ -93,8 +106,8 @@ export function ReviewPage() {
   const likely = queue.filter((a) => a.status === 'review' && (a.confidence ?? 0) >= LIKELY_MATCH && !a.issues.some((i) => i.kind === 'duplicate-album')).length
   const bulk = async () => {
     try {
-      const { accepted } = await api<{ accepted: number }>('/albums/accept-all', { body: { min: LIKELY_MATCH } })
-      toast.success(`Confirmed ${plural(accepted, 'album')}`)
+      const { accepted, ids } = await api<{ accepted: number; ids: string[] }>('/albums/accept-all', { body: { min: LIKELY_MATCH } })
+      undoToast(`Confirmed ${plural(accepted, 'album')}`, ids)
     } catch (e) {
       toast.error((e as Error).message)
     }
@@ -140,7 +153,7 @@ function QueuePager(p: { queue: AlbumSummary[]; id: string; index: number; match
             <DropdownMenuItem key={a.id} onClick={() => select(a.id)} className={cn('gap-3 py-1.5', a.id === id && 'bg-muted')}>
               <AlbumCover releaseId={a.chosen?.id ?? null} className="size-8 shrink-0 rounded" />
               <span className="min-w-0 flex-1">
-                <span className="type-heading block truncate">{a.title}</span>
+                <span className="type-heading block truncate" title={a.title}>{a.title}</span>
                 <span className="type-caption block truncate">{a.artist}</span>
               </span>
               {a.status === 'unmatched' ? <span className="text-xs text-destructive">No match</span> : <ConfidenceMeter value={a.confidence} compact />}
@@ -192,9 +205,17 @@ export function AlbumPage() {
       <Button variant="ghost" size="sm" className="mb-4 -ml-2" onClick={() => history.back()}>
         <ArrowLeft /> Back
       </Button>
-      <AlbumReview id={param} onDone={() => go('library')} inQueue={false} />
+      <AlbumReview id={param} onDone={() => go('library')} inQueue={false} page />
     </>
   )
+}
+
+/** How each decision reads in its Undo toast. Rematching isn't a decision, so it has none. */
+const DECISION: Record<string, string> = {
+  skip: 'skipped',
+  leave: 'left as is',
+  singles: 'treated as individual songs',
+  duplicate: 'set aside as a duplicate',
 }
 
 const fmt = (s: number | null | undefined) => (s == null ? '' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`)
@@ -204,7 +225,8 @@ function releaseMeta(r: ReleaseSummary) {
   return [r.date?.slice(0, 4), r.country, r.formats.join(' + '), `${r.trackCount} tracks`, r.label, r.disambiguation].filter(Boolean).join(' · ')
 }
 
-function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; inQueue: boolean }) {
+/** `page`: this is the whole page (opened from Library), so the album title is its h1. */
+function AlbumReview({ id, onDone, inQueue, page }: { id: string; onDone: () => void; inQueue: boolean; page?: boolean }) {
   const { state, go } = useApp()
   const { data: album } = useApi<AlbumDetail>(`/albums/${id}`, (e) => (e.type === 'album' && e.id === id) || (e.type === 'job' && e.job?.kind === 'fingerprint' && e.job.status !== 'running'))
   const [selected, setSelected] = useState<string | null>(null)
@@ -244,11 +266,13 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
     load(releaseId)
   }
 
+  // `decided` names the decision for the Undo toast; leave it out for steps that don't settle the album.
   const act = useCallback(
-    async (fn: () => Promise<unknown>, done = true) => {
+    async (fn: () => Promise<unknown>, done = true, decided?: string) => {
       setBusy(true)
       try {
         await fn()
+        if (decided) undoToast(decided, [id], () => go('review', id))
         if (done) onDone()
       } catch (e) {
         toast.error((e as Error).message)
@@ -256,11 +280,15 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
         setBusy(false)
       }
     },
-    [onDone],
+    [onDone, id, go],
   )
 
-  const accept = useCallback(() => selId && act(() => api(`/albums/${id}/choose`, { body: { releaseId: selId } })), [selId, act, id])
-  const action = useCallback((a: string, done = true) => act(() => api(`/albums/${id}/action`, { body: { action: a } }), done), [act, id])
+  const name = album ? `“${album.title}”` : 'Album'
+  const accept = useCallback(() => selId && act(() => api(`/albums/${id}/choose`, { body: { releaseId: selId } }), true, `${name} confirmed`), [selId, act, id, name])
+  const action = useCallback(
+    (a: string, done = true) => act(() => api(`/albums/${id}/action`, { body: { action: a } }), done, DECISION[a] && `${name} ${DECISION[a]}`),
+    [act, id, name],
+  )
   const fingerprint = useCallback(() => act(() => api(`/albums/${id}/fingerprint`, { body: {} }), false), [act, id])
 
   // Keyboard: Enter = use release, S = skip, / = search, F = fingerprint
@@ -291,6 +319,7 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
   const untagged = issues.some((i) => i.kind === 'untagged' || i.kind === 'no-candidates')
   const release = view?.release ?? null
   const formats = [...new Set(album.files.map((f) => f.format.toUpperCase()))].join(' + ')
+  const Title = page ? 'h1' : 'h2'
 
   return (
     <div className="min-w-0 space-y-6">
@@ -302,7 +331,7 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
               <StatusBadge status={album.status} />
               {view && <ConfidenceMeter value={view.confidence} />}
             </div>
-            <h2 className="type-title mt-3 truncate text-[1.5rem]">
+            <Title className="type-title mt-3 truncate text-[1.5rem]" title={release?.title ?? album.title}>
               {release ? (
                 <a href={`https://musicbrainz.org/release/${release.id}`} target="_blank" rel="noreferrer noopener" className="hover:underline">
                   {release.title}
@@ -310,8 +339,8 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
               ) : (
                 album.title
               )}
-            </h2>
-            <div className="mt-1 truncate">{release?.artist ?? album.artist}</div>
+            </Title>
+            <div className="mt-1 truncate" title={release?.artist ?? album.artist}>{release?.artist ?? album.artist}</div>
             {release && <div className="type-caption mt-1 truncate">{releaseMeta(release)}</div>}
             <div className="type-caption mt-1 truncate">
               {plural(album.fileCount, `${formats} file`)} in <span className="type-path">{album.folder}</span>
@@ -470,7 +499,7 @@ function AlbumReview({ id, onDone, inQueue }: { id: string; onDone: () => void; 
             setSelected(null)
           }, false)
         }
-        onLink={(link) => act(() => api(`/albums/${id}/choose`, { body: { releaseId: link } }))}
+        onLink={(link) => act(() => api(`/albums/${id}/choose`, { body: { releaseId: link } }), true, `${name} confirmed`)}
       />
       {release?.releaseGroupId && <EditionsDialog open={editions} onOpenChange={setEditions} albumId={id} currentId={release.id} onPick={(rid) => setSelected(rid)} />}
     </div>
@@ -514,7 +543,7 @@ function Tracklist({ album, release, alignment }: { album: AlbumDetail; release:
                 {t.position}
               </span>
               <span className={cn('min-w-0 flex-1', !a && 'text-muted-foreground')}>
-                <span className="block truncate">{t.title}</span>
+                <span className="block truncate" title={t.title}>{t.title}</span>
                 {renamed && <span className="type-caption block truncate">Your file: {renamed}</span>}
               </span>
               {off && <span className="text-xs tabular-nums text-warning">yours {fmt(f?.duration)}</span>}
@@ -541,7 +570,7 @@ function FileList({ title, files }: { title: string; files: TrackFile[] }) {
           <li key={f.path} className="flex items-center gap-3 border-b border-border/50 py-2 last:border-0">
             <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{f.tags.track ?? ''}</span>
             <span className="min-w-0 flex-1 truncate">{f.tags.title || <span className="type-path">{f.rel.split('/').pop()}</span>}</span>
-            <span className="type-label text-[0.625rem] text-muted-foreground">{f.format}</span>
+            <span className="type-label text-muted-foreground">{f.format}</span>
             <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">{fmt(f.duration)}</span>
           </li>
         ))}

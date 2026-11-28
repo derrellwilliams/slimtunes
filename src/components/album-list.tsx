@@ -100,7 +100,7 @@ export function AlbumList() {
           {rows.slice(0, limit).map((a) => (
             <button key={a.id} onClick={() => open(a)} className="focus-ring group rounded-lg text-left">
               <AlbumCover releaseId={a.chosen?.id} className="w-full rounded-lg transition-transform group-hover:scale-[1.02]" />
-              <div className="type-heading mt-2.5 truncate">{a.chosen?.title ?? a.title}</div>
+              <div className="type-heading mt-2.5 truncate" title={a.chosen?.title ?? a.title}>{a.chosen?.title ?? a.title}</div>
               <div className="type-caption truncate">{a.chosen?.artist ?? a.artist}</div>
               <StatusBadge status={a.status} className="mt-1.5" />
             </button>
@@ -117,7 +117,7 @@ export function AlbumList() {
             >
               <AlbumCover releaseId={a.chosen?.id} className="size-10 rounded-md" />
               <div className="min-w-0">
-                <div className="type-heading truncate">{a.chosen?.title ?? a.title}</div>
+                <div className="type-heading truncate" title={a.chosen?.title ?? a.title}>{a.chosen?.title ?? a.title}</div>
                 <div className="mt-0.5 truncate text-[0.8125rem] text-muted-foreground">
                   {a.chosen?.artist ?? a.artist}
                   <span className="mx-1.5 opacity-40">·</span>

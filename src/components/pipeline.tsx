@@ -103,7 +103,7 @@ export function Pipeline({ state, job, go, onScan, onMatch }: { state: PublicSta
     action = { label: 'Organize', run: () => go('organize') }
   } else {
     title = 'Everything is organized'
-    body = 'Got new music? Drop it anywhere in this folder and rescan. Only new files are read, so it’s quick.'
+    body = 'New music? Drop it in this folder and rescan.'
     action = { label: 'Rescan', run: onScan }
   }
 
@@ -134,7 +134,7 @@ function StageCell({ stage: st, index, go }: { stage: Stage; index: number; go: 
   const inner = (
     <>
       <div className="mb-6 flex items-center justify-between gap-2">
-        <span className={cn('type-label', st.phase === 'todo' ? 'text-muted-foreground/50' : 'text-muted-foreground')}>
+        <span className={cn('type-label', st.phase === 'todo' ? 'text-muted-foreground/80' : 'text-muted-foreground')}>
           <span className="tabular-nums">{String(index + 1).padStart(2, '0')}</span>
           <span className="ml-2">{st.label}</span>
         </span>
@@ -151,7 +151,7 @@ function StageCell({ stage: st, index, go }: { stage: Stage; index: number; go: 
           {st.phase === 'done' ? <Check className="size-3" strokeWidth={3} /> : st.phase === 'active' ? <Loader2 className="size-3 animate-spin" /> : <Icon className="size-3" />}
         </span>
       </div>
-      <div className={cn('type-figure', st.phase === 'attention' && 'text-warning', st.phase === 'todo' && 'text-muted-foreground/40')}>
+      <div className={cn('type-figure', st.phase === 'attention' && 'text-warning', st.phase === 'todo' && 'text-muted-foreground/60')}>
         {st.value}
       </div>
       <div className="type-caption mt-2 truncate">{st.caption}</div>
