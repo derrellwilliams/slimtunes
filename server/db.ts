@@ -81,7 +81,11 @@ export interface AlbumRow {
   issues: Issue[]
   duplicateFiles: string[] // lower-quality copies of tracks that also exist in this album
   singles: Record<string, SingleMatch> // filePath -> recording, for status 'singles'
+  /** The album as it was before its last Review decision, so Undo can put it back exactly. */
+  undo?: DecisionSnapshot | null
 }
+
+export type DecisionSnapshot = Pick<AlbumRow, 'status' | 'issues' | 'chosen' | 'release' | 'alignment' | 'confidence'>
 
 export interface SingleMatch {
   recordingId: string
@@ -101,6 +105,12 @@ export function putAlbum(root: string, album: AlbumRow) {
   db.prepare(
     'INSERT INTO albums (id, root, data, status, summary) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, root = excluded.root, status = excluded.status, summary = excluded.summary',
   ).run(album.id, root, JSON.stringify(album), album.status, JSON.stringify({ title, artist, folder, confidence, chosen, issues }))
+}
+
+/** Which library an album row belongs to. */
+export function albumRoot(id: string): string | null {
+  const row = db.prepare('SELECT root FROM albums WHERE id = ?').get(id) as { root: string } | undefined
+  return row?.root ?? null
 }
 
 export function listAlbums(root: string): AlbumRow[] {

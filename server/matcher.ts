@@ -1,7 +1,7 @@
 import path from 'node:path'
 import type { Alignment, Candidate, Issue, Release, ReleaseSummary, Rules, TrackFile } from '../shared/types.ts'
 import { fingerprint, lookup } from './acoustid.ts'
-import { type AlbumRow, albumFiles, getAlbum, listAlbums, putAlbum } from './db.ts'
+import { type AlbumRow, albumFiles, albumRoot, getAlbum, listAlbums, putAlbum } from './db.ts'
 import { emit } from './events.ts'
 import { getRelease, searchRecordings, searchReleases } from './musicbrainz.ts'
 import { isSingleFileRip } from './planner.ts'
@@ -291,16 +291,26 @@ export async function fingerprintAlbum(root: string, id: string, rules: Rules, p
   return { releases: top.length, recordings: Object.keys(singles).length }
 }
 
-/** Statuses a Review decision can set, and so the ones "Undo" can take back. Organized albums stay put. */
+/** Statuses a Review decision can set, and so the ones Undo can take back. Organized albums stay put. */
 const DECIDED = new Set<AlbumRow['status']>(['accepted', 'singles', 'leave', 'skipped', 'duplicate'])
 
-/** Undo a Review decision: put albums back in the queue with their candidates and pick intact. */
-export function requeueAlbums(root: string, ids: string[]) {
+/** Call before a Review decision changes an album (then save it), so Undo can restore it exactly. */
+export function rememberDecision(album: AlbumRow) {
+  const { status, issues, chosen, release, alignment, confidence } = album
+  album.undo = { status, issues, chosen, release, alignment, confidence }
+  return album
+}
+
+/**
+ * Undo Review decisions: restore each album exactly as it was before (status, warnings, pick). Skips albums
+ * from another library, ones with nothing to undo, and ones that moved on since (organized, rescanned, rematched).
+ */
+export function undoDecisions(root: string, ids: string[]) {
   let n = 0
   for (const id of ids) {
     const album = getAlbum(id)
-    if (!album || !DECIDED.has(album.status)) continue
-    album.status = album.candidates.length ? 'review' : 'unmatched'
+    if (!album?.undo || !DECIDED.has(album.status) || albumRoot(id) !== root) continue
+    Object.assign(album, album.undo, { undo: null })
     putAlbum(root, album)
     n++
   }

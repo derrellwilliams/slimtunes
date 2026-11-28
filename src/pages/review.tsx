@@ -47,14 +47,17 @@ import { cn } from '@/lib/utils'
 
 const QUEUE = new Set(['review', 'unmatched'])
 
-/** Every Review decision advances at once, so each one offers an Undo that puts the albums back in the queue. */
+/** Every Review decision advances at once, so each one offers an Undo that puts the albums back as they were. */
 function undoToast(message: string, ids: string[], after?: () => void) {
   toast.success(message, {
     action: {
       label: 'Undo',
       onClick: () =>
-        void api('/albums/requeue', { body: { ids } })
-          .then(() => after?.())
+        void api<{ undone: number }>('/albums/undo', { body: { ids } })
+          .then(({ undone }) => {
+            if (undone) after?.()
+            else toast.info('Nothing to undo: that album has changed since.')
+          })
           .catch((e: Error) => toast.error(e.message)),
     },
   })
@@ -107,7 +110,8 @@ export function ReviewPage() {
   const bulk = async () => {
     try {
       const { accepted, ids } = await api<{ accepted: number; ids: string[] }>('/albums/accept-all', { body: { min: LIKELY_MATCH } })
-      undoToast(`Confirmed ${plural(accepted, 'album')}`, ids)
+      if (ids.length) undoToast(`Confirmed ${plural(accepted, 'album')}`, ids)
+      else toast.info('No matches left to confirm.')
     } catch (e) {
       toast.error((e as Error).message)
     }
@@ -211,12 +215,12 @@ export function AlbumPage() {
 }
 
 /** How each decision reads in its Undo toast. Rematching isn't a decision, so it has none. */
-const DECISION: Record<string, string> = {
-  skip: 'skipped',
-  leave: 'left as is',
-  singles: 'treated as individual songs',
-  duplicate: 'set aside as a duplicate',
-}
+const DECISION = new Map([
+  ['skip', 'skipped'],
+  ['leave', 'left as is'],
+  ['singles', 'treated as individual songs'],
+  ['duplicate', 'set aside as a duplicate'],
+])
 
 const fmt = (s: number | null | undefined) => (s == null ? '' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`)
 const yearOf = (r: ReleaseSummary) => (r.originalDate ?? r.date)?.slice(0, 4)
@@ -271,8 +275,8 @@ function AlbumReview({ id, onDone, inQueue, page }: { id: string; onDone: () => 
     async (fn: () => Promise<unknown>, done = true, decided?: string) => {
       setBusy(true)
       try {
-        await fn()
-        if (decided) undoToast(decided, [id], () => go('review', id))
+        const res = (await fn()) as { undo?: boolean } | undefined
+        if (decided && res?.undo) undoToast(decided, [id], () => go(inQueue ? 'review' : 'album', id))
         if (done) onDone()
       } catch (e) {
         toast.error((e as Error).message)
@@ -280,13 +284,15 @@ function AlbumReview({ id, onDone, inQueue, page }: { id: string; onDone: () => 
         setBusy(false)
       }
     },
-    [onDone, id, go],
+    [onDone, id, go, inQueue],
   )
 
-  const name = album ? `“${album.title}”` : 'Album'
+  // The name the user sees in the header: the picked release, else the folder's tags.
+  const shown = view?.release.title ?? album?.title
+  const name = shown ? `“${shown}”` : 'Album'
   const accept = useCallback(() => selId && act(() => api(`/albums/${id}/choose`, { body: { releaseId: selId } }), true, `${name} confirmed`), [selId, act, id, name])
   const action = useCallback(
-    (a: string, done = true) => act(() => api(`/albums/${id}/action`, { body: { action: a } }), done, DECISION[a] && `${name} ${DECISION[a]}`),
+    (a: string, done = true) => act(() => api(`/albums/${id}/action`, { body: { action: a } }), done, DECISION.has(a) ? `${name} ${DECISION.get(a)}` : undefined),
     [act, id, name],
   )
   const fingerprint = useCallback(() => act(() => api(`/albums/${id}/fingerprint`, { body: {} }), false), [act, id])

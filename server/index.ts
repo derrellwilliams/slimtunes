@@ -14,7 +14,7 @@ import { config, DEFAULT_RULES, mergeRules, rulesProblem, save } from './config.
 import { type AlbumRow, albumFiles, countByStatus, db, getAlbum, listAlbums, listSummaries, putAlbum } from './db.ts'
 import { bus, currentJob, emit, HttpError, isBusy, startJob, startPipeline } from './events.ts'
 import { chooseFolder } from './folder-dialog.ts'
-import { addCandidate, chooseRelease, fingerprintAlbum, matchAlbum, matchAll, requeueAlbums, resolveSingles } from './matcher.ts'
+import { addCandidate, chooseRelease, fingerprintAlbum, matchAlbum, matchAll, rememberDecision, resolveSingles, undoDecisions } from './matcher.ts'
 import { getEditions, getGenres, parseReleaseId } from './musicbrainz.ts'
 import { buildPlan, destFor, type ExecPlan, settleOrganized } from './planner.ts'
 import { scanLibrary } from './scanner.ts'
@@ -298,12 +298,13 @@ api.get('/albums/:id/compare/:releaseId', async (c) => {
 })
 
 api.post('/albums/:id/choose', async (c) => {
-  const { root } = albumHome(c.req.param('id'))
+  const { album, root } = albumHome(c.req.param('id'))
   const { releaseId } = await c.req.json<{ releaseId: string }>()
   const id = parseReleaseId(releaseId)
   if (!id) throw new HttpError(400, 'That doesn’t look like a MusicBrainz release link')
+  putAlbum(root, rememberDecision(album))
   await chooseRelease(root, c.req.param('id'), id, config.rules)
-  return c.json({ ok: true })
+  return c.json({ ok: true, undo: true })
 })
 
 api.post('/albums/:id/search', async (c) => {
@@ -337,9 +338,12 @@ api.post('/albums/:id/action', async (c) => {
   const { album: a, root } = albumHome(c.req.param('id'))
   const { action } = await c.req.json<{ action: 'leave' | 'skip' | 'reset' | 'singles' | 'duplicate' | 'accept' }>()
   if (action === 'singles') {
+    putAlbum(root, rememberDecision(a))
     await resolveSingles(root, a.id)
-    return c.json({ ok: true })
+    return c.json({ ok: true, undo: true })
   }
+  if (action === 'reset') a.undo = null
+  else rememberDecision(a)
   if (action === 'accept') {
     if (!a.release) throw new HttpError(400, 'Pick a release first')
     a.status = 'accepted'
@@ -354,7 +358,7 @@ api.post('/albums/:id/action', async (c) => {
   }
   putAlbum(root, a)
   emit({ type: 'album', id: a.id })
-  return c.json({ ok: true })
+  return c.json({ ok: true, undo: action !== 'reset' })
 })
 
 /** Mark every review album at or above a confidence as accepted. */
@@ -364,7 +368,7 @@ api.post('/albums/accept-all', async (c) => {
   const ids: string[] = []
   for (const a of listAlbums(root)) {
     if (a.status === 'review' && a.release && (a.confidence ?? 0) >= min && !a.issues.some((i) => i.kind === 'duplicate-album')) {
-      a.status = 'accepted'
+      rememberDecision(a).status = 'accepted'
       putAlbum(root, a)
       ids.push(a.id)
     }
@@ -373,11 +377,16 @@ api.post('/albums/accept-all', async (c) => {
   return c.json({ accepted: ids.length, ids })
 })
 
-/** Undo Review decisions (one album or a bulk confirm): back into the queue, nothing else changes. */
-api.post('/albums/requeue', async (c) => {
+/** Undo Review decisions (one album or a bulk confirm): each album goes back exactly as it was. */
+api.post('/albums/undo', async (c) => {
+  // Scans, organize runs and undo runs rewrite album rows from what they read earlier, so they'd overwrite this.
+  // Matching only touches pending albums, so you can keep reviewing (and undoing) while it runs.
+  const job = currentJob()
+  if (job?.status === 'running' && (job.kind === 'scan' || job.kind === 'apply' || job.kind === 'undo'))
+    throw new HttpError(409, 'Wait for the current job to finish, then undo')
   const { ids } = await c.req.json<{ ids: string[] }>()
   if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) throw new HttpError(400, 'ids must be a list of album ids')
-  return c.json({ requeued: requeueAlbums(libraryRoot(), ids) })
+  return c.json({ undone: undoDecisions(libraryRoot(), ids) })
 })
 
 // --- plan / apply / history ---
