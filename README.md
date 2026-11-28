@@ -2,7 +2,7 @@
 
 Point it at a messy music folder and it gives you `Artist/Album (Year)/01 - Title.ext`, with clean tags and cover art from [MusicBrainz](https://musicbrainz.org). It's a tiny alternative to Lidarr/Picard that does one thing: **clean up → match → organize**.
 
-<img width="1486" height="1045" alt="Screenshot 2026-11-27 at 3 39 47 PM" src="https://github.com/user-attachments/assets/0c0bf9d0-18be-486d-bf37-1d67d4bbdaee" />
+<img width="1486" alt="SlimTunes Library page" src="docs/library.png" />
 <img width="1486" height="1045" alt="Screenshot 2026-11-27 at 3 39 52 PM" src="https://github.com/user-attachments/assets/37588e1d-723a-440a-bd87-4eb8b01d44e7" />
 
 ## What it does
