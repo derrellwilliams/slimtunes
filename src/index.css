@@ -150,7 +150,7 @@
  *   type-caption   secondary detail        12 / 400, muted
  *   type-label     eyebrows, column heads  11 / 700 / wide, uppercase, tracked
  *   type-path      paths and file names    12 mono
- *   type-logo      the wordmark            full container width / blackletter, lowercase, quiet
+ *   type-logo      the wordmark            24 / blackletter, lowercase, quiet
  */
 @utility type-display {
   /* The heaviest weight at a wide cut: loud, flat and structural. Sentence case, as written. */
@@ -216,14 +216,12 @@
   letter-spacing: 0;
 }
 
-/* Wordmark: blackletter, the one break from the grotesque. Sits quietly at the foot of the sidebar. Nowhere else. */
+/* Wordmark: blackletter, the one break from the grotesque. Small, at the foot of the sidebar. (The texture behind page titles is an SVG: LogoMark in page-header.tsx.) */
 @utility type-logo {
   font-family: 'UnifrakturCook', serif;
-  /* Fills its container's width exactly: "slimtunes" is 3.64em wide in this face (measured from the
-     font's advance widths), so 1 / 3.64 ≈ 27.5% of the inline size. Needs an @container parent.
-     No text-box trim: this font's cap-height/x-height metrics are wrong (cap = 0.24em), so trimming cuts into the letters. */
-  font-size: 27.5cqi;
-  line-height: 0.85;
+  /* No text-box trim: this font's cap-height/x-height metrics are wrong (cap = 0.24em), so trimming cuts into the letters. */
+  font-size: 1.5rem;
+  line-height: 1;
   font-weight: 700;
   letter-spacing: 0;
   text-transform: lowercase;

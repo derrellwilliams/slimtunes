@@ -55,9 +55,9 @@ function Sidebar() {
           <NavButton key={item.route} item={item} />
         ))}
       </nav>
-      {/* Wordmark: a quiet blackletter sign-off filling the foot of the sidebar (≈ #252525 on the card). */}
-      <div className="@container mt-auto px-2.5">
-        <span className="type-logo block text-muted-foreground/10">slimtunes</span>
+      {/* Wordmark: a small black blackletter sign-off at the foot of the sidebar. */}
+      <div className="mt-auto px-2.5">
+        <span className="type-logo block text-black">slimtunes</span>
       </div>
     </aside>
   )
@@ -117,7 +117,7 @@ function Main() {
   return (
     <div className="flex min-h-svh">
       <Sidebar />
-      <main className="min-w-0 flex-1">
+      <main className="min-w-0 flex-1 overflow-x-clip">
         {/* Bottom padding keeps the last rows clear of the activity dock. */}
         <div className="mx-auto max-w-6xl px-8 pt-10 pb-32">
           <Page key={`${route}/${route === 'album' ? param : ''}`} />
