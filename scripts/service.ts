@@ -15,6 +15,14 @@ const port = process.env.PORT ?? '4747'
 
 const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
+// process.execPath is Homebrew's versioned Cellar path (…/Cellar/node/26.12.1_1/bin/node). `brew upgrade` deletes it,
+// so launchd can no longer restart the server and it stays on the old Node. Use the version-free opt/ symlink instead.
+function nodePath() {
+  const m = process.execPath.match(/^(.*)\/Cellar\/(node(?:@\d+)?)\/[^/]+\/bin\/node$/)
+  const stable = m ? path.join(m[1], 'opt', m[2], 'bin', 'node') : null
+  return stable && existsSync(stable) ? stable : process.execPath
+}
+
 function plist() {
   // fpcalc (Chromaprint) usually lives in Homebrew's bin, which launchd's default PATH lacks.
   const PATH = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':')
@@ -25,7 +33,7 @@ function plist() {
   <key>Label</key><string>${LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${xml(process.execPath)}</string>
+    <string>${xml(nodePath())}</string>
     <string>${xml(path.join(repo, 'server', 'index.ts'))}</string>
   </array>
   <key>WorkingDirectory</key><string>${xml(repo)}</string>
