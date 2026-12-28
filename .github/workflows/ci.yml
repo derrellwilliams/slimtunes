@@ -16,6 +16,8 @@ jobs:
     uses: derrellwilliams/shared-workflows/.github/workflows/node.yml@main
     with:
       node-version: "24"
+      # The app runs on macOS; tests assume its case-insensitive disk and /etc -> /private/etc.
+      runs-on: macos-26
       run: |
         npm run lint
         npm test
