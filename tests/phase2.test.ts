@@ -148,7 +148,7 @@ describe('API input checks', () => {
     expect(await checkLibraryFolder(lib)).toEqual({ path: lib })
     for (const bad of ['/', homedir(), '/Users', '/Volumes', '/System/Library', '/Applications', '/Library', '/usr/local', '/private/etc', path.join(homedir(), 'Library')])
       expect(await checkLibraryFolder(bad), bad).toHaveProperty('error')
-    if (process.platform === 'darwin') expect(await checkLibraryFolder('/etc')).toHaveProperty('error') // symlink into /private
+    if (process.platform === 'darwin') expect(await checkLibraryFolder('/etc')).toHaveProperty('error') // symlink into /private (macOS only)
     expect(await checkLibraryFolder(path.join(lib, 'missing'))).toEqual({ error: 'Not a folder' })
     expect(await checkLibraryFolder(42)).toHaveProperty('error')
   })

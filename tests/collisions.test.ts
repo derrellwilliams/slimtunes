@@ -115,7 +115,7 @@ describe('destination collisions', () => {
     expect((await buildPlan({ srcRoot: root, destRoot: root, rules, genres: async () => [] })).ops).toHaveLength(0)
   })
 
-  // TAKEN.mp3 only collides with taken.mp3 on a case-insensitive disk (macOS, where the app runs).
+  // Needs a case-insensitive filesystem (macOS): TAKEN.mp3 only collides with taken.mp3 there.
   it.skipIf(process.platform !== 'darwin')('preflight refuses a plan that would overwrite a file, before touching anything', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'slimtunes-preflight-'))
     writeAudio(path.join(root, 'a', '1.mp3'), 100, { title: 'One' })
