@@ -77,14 +77,14 @@ export async function readTrack(root: string, p: string, size: number): Promise<
     base.tags = {
       title: c.title,
       artist: c.artist,
-      albumartist: c.albumartist,
+      albumartist: c.albumArtist,
       album: c.album,
-      track: c.track.no ?? undefined,
-      disc: c.disk.no ?? undefined,
+      track: c.trackNumber,
+      disc: c.discNumber,
       year: c.year,
-      mbReleaseId: c.musicbrainz_albumid,
-      mbRecordingId: c.musicbrainz_recordingid,
-      genres: c.genre,
+      mbReleaseId: c.mbReleaseId,
+      mbRecordingId: c.mbRecordingId,
+      genres: c.genres,
     }
   } catch (e) {
     // An I/O error (EMFILE, EIO, EBUSY, a drive going to sleep…) says nothing about the tags. Callers must not cache
